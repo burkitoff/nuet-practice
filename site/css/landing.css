@@ -92,7 +92,7 @@ section h2 { font-family: var(--serif); font-weight: 500; font-size: clamp(34px,
 .proof p { margin-top: 16px; max-width: 30ch; font-size: clamp(17px, 1.4vw, 19px); line-height: 1.5; color: var(--ink-2); }
 .papers-wrap { margin-top: clamp(40px, 5vw, 56px); }
 .papers-wrap .papers-title { margin-top: 0; }
-.papers-wrap .papers { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.papers-wrap .papers { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .papers-title { margin-top: 40px; font-size: 15px; color: var(--muted); }
 .papers { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .papers button { all: unset; cursor: pointer; display: block; width: 100%; background: var(--marble); border: 1px solid var(--stone-line); border-radius: 6px; padding: 8px 8px 12px; box-shadow: 0 10px 24px rgba(30, 38, 51, .08); transition: transform .2s ease, box-shadow .2s ease; }
@@ -101,6 +101,7 @@ section h2 { font-family: var(--serif); font-weight: 500; font-size: clamp(34px,
 .papers button:hover, .papers button:focus-visible { transform: rotate(0) translateY(-3px); box-shadow: 0 16px 32px rgba(30, 38, 51, .14); }
 .papers img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: 50% 0; border-radius: 3px; background: #E3DDD0; }
 .papers b { display: block; margin-top: 10px; font-family: var(--serif); font-weight: 500; font-size: 22px; line-height: 1.1; }
+.papers b .of { font-size: .6em; color: var(--muted); margin-left: 2px; }
 .papers small { display: block; margin-top: 3px; font-size: 13px; line-height: 1.35; color: var(--muted); }
 
 .method { max-width: 1240px; margin: 0 auto; padding: clamp(80px, 10vw, 120px) var(--pad); }
@@ -145,7 +146,7 @@ section h2 { font-family: var(--serif); font-weight: 500; font-size: clamp(34px,
 .lb-close { position: fixed; top: 14px; right: 14px; width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--marble); color: var(--ink); font-size: 26px; cursor: pointer; }
 
 @media (max-width: 1060px) {
-  .papers-wrap .papers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .papers-wrap .papers { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .columns li { min-height: calc(230px + var(--h) * 12px); }
 }

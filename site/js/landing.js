@@ -21,8 +21,9 @@ const T = {
     "rec.t": "Two numbers we stand behind.",
     "rec.r1": "of our students get into Nazarbayev University. The other one in ten chose to study abroad.",
     "rec.r2": "our highest NUET score so far: Math 112, Critical Thinking 101. That student is at NU now.",
-    "rec.papers": "Official NUET results of our students (Thinking Skills section) and an admission letter. Names are hidden. Tap to open.",
+    "rec.papers": "Official NUET results of our students and an admission letter. Names are hidden. Tap to open.",
     "p.result": "Thinking Skills",
+    "p.total": "Math 79, Thinking Skills 102",
     "p.letter": "Admitted to NU",
     "p.letterSub": "Foundation Year, grant",
     "p.open": "Open",
@@ -90,7 +91,8 @@ const T = {
     "rec.t": "Две цифры, за которые мы отвечаем.",
     "rec.r1": "наших учеников поступают в Назарбаев Университет. Остальные выбрали учёбу за границей.",
     "rec.r2": "наш лучший балл на NUET: математика 112, Critical Thinking 101. Этот ученик сейчас учится в NU.",
-    "rec.papers": "Официальные результаты NUET наших учеников (раздел Thinking Skills) и письмо о зачислении. Имена скрыты. Нажмите, чтобы открыть.",
+    "rec.papers": "Официальные результаты NUET наших учеников и письмо о зачислении. Имена скрыты. Нажмите, чтобы открыть.",
+    "p.total": "Математика 79, Thinking Skills 102",
     "p.result": "Thinking Skills",
     "p.letter": "Поступление в NU",
     "p.letterSub": "Foundation Year, грант",
@@ -142,6 +144,7 @@ const T = {
 };
 
 const PAPERS = [
+  { src: "img/reviews/result-6.jpg", score: 181, kind: "total", detail: "Math 79, Thinking Skills 102" },
   { src: "img/reviews/result-2.jpg", score: 86, kind: "result" },
   { src: "img/reviews/result-3.jpg", score: 81, kind: "result" },
   { src: "img/reviews/admission-letter.jpg", kind: "letter" },
@@ -179,7 +182,9 @@ function buildPapers() {
     `<li><button type="button" data-i="${i}"><img src="${p.src}" alt="" loading="lazy" decoding="async">` +
     (p.kind === "letter"
       ? `<b data-i18n="p.letter"></b><small data-i18n="p.letterSub"></small>`
-      : `<b>${p.score}</b><small data-i18n="p.result"></small>`) +
+      : p.kind === "total"
+        ? `<b>${p.score}<span class="of">/240</span></b><small data-i18n="p.total"></small>`
+        : `<b>${p.score}</b><small data-i18n="p.result"></small>`) +
     `</button></li>`).join("");
   const lb = $("#lightbox");
   $("#papers").addEventListener("click", e => {
@@ -200,7 +205,7 @@ function applyLang(next) {
   $$("[data-i18n-alt]").forEach(el => el.setAttribute("alt", t(el.dataset.i18nAlt)));
   $$("#papers button").forEach((b, i) => {
     const p = PAPERS[i];
-    b.setAttribute("aria-label", `${t("p.open")}: ${p.kind === "letter" ? t("p.letter") : `${p.score}, ${t("p.result")}`}`);
+    b.setAttribute("aria-label", `${t("p.open")}: ${p.kind === "letter" ? t("p.letter") : p.kind === "total" ? `${p.score}/240, ${t("p.total")}` : `${p.score}, ${t("p.result")}`}`);
   });
   $$(".lang button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
   $("#heroTg").href = dm(t("tg.text"));
