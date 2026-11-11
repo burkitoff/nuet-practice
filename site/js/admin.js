@@ -88,7 +88,7 @@ export async function showClass(root, ctx) {
       ${rows.filter(r => r.sum.n).map(r => `<tr><td><a href="#/stats/${r.s.id}">${esc(r.s.display_name || r.s.username)}</a></td>${subs.map(k => {
         const x = r.bySub[k]; if (!x) return "<td></td>";
         const hue = Math.round((x.acc / 100) * 120);
-        return `<td style="background:hsl(${hue} 65% 88%)" title="${esc(L[k] || k)}: ${x.acc}% of ${x.n}, avg ${fmtDur(x.avgMs)} (${x.avgRatio.toFixed(2)}× target)">${x.acc}<small> (${x.n})</small></td>`;
+        return `<td style="background:hsl(${hue} 65% 88%)" title="${esc(L[k] || k)}: ${x.acc}% of ${x.n}, avg ${fmtDur(x.avgMs)}${x.avgRatio != null ? ` (${x.avgRatio.toFixed(2)}× target)` : ""}">${x.acc}<small> (${x.n})</small></td>`;
       }).join("")}</tr>`).join("")}
       <tr class="total"><td>Class</td>${subs.map(k => { const x = summarize(all.filter(d => d.subcategory === k && studs.some(s => s.id === d.user_id))); return `<td>${x.n ? x.acc + "%" : ""}</td>`; }).join("")}</tr>
       </tbody></table></div></section>`;
