@@ -28,13 +28,14 @@ async function base(force) {
   return cache;
 }
 export function clearAdminCache() { cache = null; }
+export const adminBase = () => base();
 
 async function previewQuestion(qid, extra = "") {
   const { qById } = await base();
   const q = qById[qid];
   const [urls, keys] = await Promise.all([api.mediaUrls(mediaPaths(q)), api.answerKeys([qid])]);
   await modal({ title: `${q.id} · ${q.category || "?"} ${q.subcategory || ""}`, wide: true,
-    body: `<div class="paper paper-small">${renderQuestion(q, urls, { number: q.qnum, correct: keys[qid] })}</div>${extra}`,
+    body: `<div class="paper paper-small">${renderQuestion(q, urls, { number: q.qnum, correct: keys[qid], code: true })}</div>${extra}`,
     buttons: [{ label: "Close", value: true }] });
 }
 
@@ -399,6 +400,7 @@ export async function showMocks(root, ctx, sub) {
       <nav class="tabs subtabs">${SUBS.map(([k, l]) => `<a href="${pre}/mocks/${k}" class="${k === sub ? "on" : ""}">${l}${k === "assignments" ? ` <span class="count">${D.sAssigns.filter(a => D.aState(a) !== "finished").length}</span>` : ""}</a>`).join("")}</nav>
       <span class="grow"></span>
       <select id="grpF"><option value="">All ${adm ? "groups" : "my groups"}</option>${D.groups.map(g => `<option ${g.code === grp ? "selected" : ""}>${esc(g.code)}</option>`).join("")}</select>
+      ${adm ? `<a class="btn" href="#/admin/scan" title="Read filled answer sheets from photos">Scan sheets</a>` : ""}
       ${adm && sub !== "custom" ? `<button class="btn btn-primary" id="newA">Assign a mock</button>` : ""}
       ${adm && sub === "custom" ? `<a class="btn btn-primary" href="#/admin/mock-edit/new">New mock</a>` : ""}</div>`;
     let html = "";
@@ -414,7 +416,7 @@ export async function showMocks(root, ctx, sub) {
         <td class="small">${m.question_ids.length}${nR || nP ? ` <span class="muted">(${nR} R / ${nP} P)</span>` : ""}</td><td class="small">${fmtDur(m.time_limit_sec * 1000, { sec: false })}</td>
         <td>${people ? `<span class="prog sm"><span style="width:${pool.length ? Math.round(100 * people / pool.length) : 0}%"></span></span> <span class="small">${people}/${pool.length}</span>` : `<span class="muted small">0/${pool.length}</span>`}</td>
         <td>${avg == null ? "" : accBar(avg)}</td>
-        <td class="actions"><a class="btn btn-sm" href="${pre}/mock/${m.id}">Results</a>${adm ? ` <button class="btn btn-ghost btn-sm" data-assign="${m.id}">Assign</button> <a class="btn btn-ghost btn-sm" href="#/admin/paper/${m.id}" title="Type in answers from a paper mock, or mark it done">Paper</a> <a class="btn btn-ghost btn-sm" href="#/admin/mock-edit/${m.id}">Edit</a>` : ""}</td></tr>`;
+        <td class="actions"><a class="btn btn-sm" href="${pre}/mock/${m.id}">Results</a>${adm ? ` <button class="btn btn-ghost btn-sm" data-assign="${m.id}">Assign</button> <a class="btn btn-ghost btn-sm" href="#/admin/paper/${m.id}" title="Type in answers from a paper mock, or mark it done">Paper</a> <a class="btn btn-ghost btn-sm" href="#/admin/print/${m.id}" title="Print a paper booklet and answer sheets">Print</a> <a class="btn btn-ghost btn-sm" href="#/admin/mock-edit/${m.id}">Edit</a>` : ""}</td></tr>`;
     };
     const mockTable = ms => `<div class="scroll-x"><table class="tbl lib-tbl"><thead><tr><th>#</th><th>Mock</th><th>Qs</th><th>Time</th><th title="Students (in the filter) who have submitted it">Done by</th><th>Avg score</th><th></th></tr></thead><tbody>${ms.map(mockRow).join("")}</tbody></table></div>`;
 
@@ -905,7 +907,7 @@ export async function showPaper(root, ctx, mockId, assignmentId) {
         ${showKey ? `<tr class="pg-keyrow"><td class="small muted">key</td>${qs.map(q => `<td>${esc(keys[q.id] || "?")}</td>`).join("")}<td></td><td></td></tr>` : ""}</thead>
         <tbody>${studs.map(rowHtml).join("") || `<tr><td colspan="${n + 3}" class="muted">No students here.</td></tr>`}</tbody></table></div>
         <div class="toolbar pg-foot"><button class="btn btn-primary" id="pgSaveAll" disabled>Save changed rows</button>
-          <button class="btn" id="pgDoneRest">Mark everyone without a result as done</button><span class="grow"></span><span class="muted small" id="pgInfo"></span></div>
+          <button class="btn" id="pgDoneRest">Mark everyone without a result as done</button><a class="btn btn-ghost" href="#/admin/scan">Scan answer sheets</a> <a class="btn btn-ghost" href="#/admin/print/${m.id}">Print</a><span class="grow"></span><span class="muted small" id="pgInfo"></span></div>
       </section>`;
     $$("tbody tr[data-saved]", body).forEach(refresh);
     updateInfo();

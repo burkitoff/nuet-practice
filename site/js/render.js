@@ -44,28 +44,47 @@ export function hasParsedContent(q) {
   return (q.stem || "").trim() && (anyOpt || optPics >= 2);
 }
 
+export const qCode = q => (q && q.exam_code && q.qnum != null ? `${q.exam_code} · Q${q.qnum}` : (q && q.id) || "");
+
+function stemHtmlOf(q, urls, img) {
+  if (!hasParsedContent(q) && q.snapshot_path) {
+    const snap = (q.media || []).find(m => m.position === "snapshot") || { path: q.snapshot_path };
+    return `<div class="q-snapshot">${img(snap, "")}</div>`;
+  }
+  const media = q.media || [];
+  const paras = (q.stem || "").split("\n").filter(p => p.trim());
+  const byIdx = {};
+  media.filter(m => m.position === "stem").sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).forEach(m => {
+    let i = m.line_index; if (i == null || i > paras.length) i = paras.length;
+    (byIdx[i] = byIdx[i] || []).push(m);
+  });
+  const blocks = [];
+  const addMedia = i => (byIdx[i] || []).forEach(m => blocks.push(`<figure class="q-media ${m.kind === "table" ? "is-table" : ""}">${img(m, "")}</figure>`));
+  paras.forEach((p, i) => { addMedia(i); blocks.push(`<p>${inline(p)}</p>`); });
+  addMedia(paras.length);
+  return blocks.join("");
+}
+const imgOf = urls => (m, cls) => `<img class="${cls}" data-fit="1" data-path="${esc(m.path)}"${sizeStyle(m)} src="${esc(urls[m.path] || "")}" alt="${m.kind === "table" ? "table" : "diagram"}">`;
+
+export function renderPrintQuestion(q, urls, number) {
+  const img = imgOf(urls);
+  const media = q.media || [];
+  const letters = lettersFor(q);
+  const snapshotOnly = !hasParsedContent(q) && q.snapshot_path;
+  const optMedia = Object.fromEntries(media.filter(m => m.position === "options" && letters.includes(m.letter)).map(m => [m.letter, m]));
+  const pictures = !letters.some(L => (q.options || {})[L]) && Object.keys(optMedia).length > 0;
+  const opts = snapshotOnly ? "" : `<ol class="pp-opts ${pictures ? "pp-opts-pics" : ""}">${letters.map(L => {
+    const text = (q.options || {})[L], m = optMedia[L];
+    return `<li><b class="pp-l">${L}</b><span class="pp-ot">${text ? inline(text) : ""}${m ? `<span class="pp-op">${img(m, "")}</span>` : ""}</span></li>`;
+  }).join("")}</ol>`;
+  return `<div class="pp-q"><div class="pp-n">${number}</div><div class="pp-qb"><div class="pp-stem">${stemHtmlOf(q, urls, img)}</div>${opts}</div></div>`;
+}
+
 export function renderQuestion(q, urls, o = {}) {
   const crossed = o.crossed || new Set();
   const media = q.media || [];
-  const img = (m, cls) => `<img class="${cls}" data-fit="1" data-path="${esc(m.path)}"${sizeStyle(m)} src="${esc(urls[m.path] || "")}" alt="${m.kind === "table" ? "table" : "diagram"}">`;
-
-  let stemHtml;
-  if (!hasParsedContent(q) && q.snapshot_path) {
-    const snap = (q.media || []).find(m => m.position === "snapshot") || { path: q.snapshot_path };
-    stemHtml = `<div class="q-snapshot">${img(snap, "")}</div>`;
-  } else {
-    const paras = (q.stem || "").split("\n").filter(p => p.trim());
-    const byIdx = {};
-    media.filter(m => m.position === "stem").sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).forEach(m => {
-      let i = m.line_index; if (i == null || i > paras.length) i = paras.length;
-      (byIdx[i] = byIdx[i] || []).push(m);
-    });
-    const blocks = [];
-    const addMedia = i => (byIdx[i] || []).forEach(m => blocks.push(`<figure class="q-media ${m.kind === "table" ? "is-table" : ""}">${img(m, "")}</figure>`));
-    paras.forEach((p, i) => { addMedia(i); blocks.push(`<p>${inline(p)}</p>`); });
-    addMedia(paras.length);
-    stemHtml = blocks.join("");
-  }
+  const img = imgOf(urls);
+  const stemHtml = stemHtmlOf(q, urls, img);
 
   const letters = lettersFor(q);
   const optMedia = Object.fromEntries(media.filter(m => m.position === "options" && letters.includes(m.letter)).map(m => [m.letter, m]));
@@ -94,6 +113,7 @@ export function renderQuestion(q, urls, o = {}) {
   return `<article class="paper-q">
     <div class="q-num">${o.number ?? ""}</div>
     <div class="q-body">
+      ${o.code ? `<div class="q-code" title="${esc(q.id)}">${esc(qCode(q))}</div>` : ""}
       <div class="q-stem">${stemHtml}</div>
       <ol class="opts ${pictures ? "opts-pictures" : ""} ${snapshotOnly ? "opts-compact" : ""}">${opts}</ol>
     </div>

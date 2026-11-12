@@ -13,7 +13,9 @@ function pref(k, v) {
   try { if (v === undefined) return JSON.parse(localStorage.getItem("nuet-pref-" + k)); localStorage.setItem("nuet-pref-" + k, JSON.stringify(v)); } catch (_) { return null; }
 }
 
-export async function runAttempt(root, attemptId, { go }) {
+export async function runAttempt(root, attemptId, ctx) {
+  const { go } = ctx;
+  const showCode = ctx.me?.role === "admin";
   root.innerHTML = `<div class="loading">Loading…</div>`;
   const { attempt, items: rows } = await api.attempt(attemptId);
   if (attempt.status !== "in_progress") { go(`#/attempt/${attemptId}`); return {}; }
@@ -152,7 +154,7 @@ export async function runAttempt(root, attemptId, { go }) {
     const it = S[cur], q = qById[it.question_id];
     paper.style.setProperty("--fs", fontScale);
     paper.innerHTML = renderQuestion(q, urls, {
-      number: it.position, answer: it.answer, crossed: it.crossed, interactive: !it.locked,
+      number: it.position, answer: it.answer, crossed: it.crossed, interactive: !it.locked, code: showCode,
     });
     $("#ebPos", root).innerHTML = `<span class="wide-only">Question </span>${cur + 1}<span class="wide-only"> of </span><span class="narrow-only">/</span>${S.length}`;
     $("#prev", root).disabled = cur === 0;

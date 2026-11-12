@@ -7,6 +7,7 @@ import { runAttempt } from "./runner.js";
 import { showAttempt } from "./results.js";
 import { showStats } from "./stats.js";
 import { showClass, showStudents, showMocks, showMockEdit, showMockResults, showQuestions, showCleanup, showAccess, showPaper, clearAdminCache } from "./admin.js";
+import { showPrint, showScan } from "./paper.js";
 import { showMocksPage, myTier, upgradeUrl } from "./library.js";
 
 const app = $("#app");
@@ -96,6 +97,8 @@ async function route() {
       else if (p1 === "mock-edit" && p2) await showMockEdit(view, p2, ctx);
       else if (p1 === "access") await showAccess(view, ctx);
       else if (p1 === "paper" && p2) await showPaper(view, ctx, p2, p3);
+      else if (p1 === "print" && p2) await showPrint(view, ctx, p2);
+      else if (p1 === "scan") await showScan(view, ctx);
       else if (p1 === "questions") await showQuestions(view, ctx);
       else if (p1 === "cleanup") await showCleanup(view, ctx);
     } else if (p0 === "teach" && teacher) {

@@ -119,7 +119,7 @@ export async function showAttempt(root, id, ctx) {
 
   let urls = null, sols = null;
   const solutionHtml = (sol, u) => !sol || (!sol.text && !(sol.images || []).length) ? "" : `<details class="solution" open><summary>Worked solution</summary>
-    ${sol.text ? `<div class="sol-text">${richBlock(sol.text)}</div>` : ""}${(sol.images || []).map(p => `<img class="sol-img" loading="lazy" src="${esc(u[p] || "")}" alt="handwritten solution">`).join("")}</details>`;
+    ${sol.text ? `<div class="sol-text">${richBlock(sol.text)}</div>` : ""}${(sol.images || []).map(p => `<img class="sol-img" loading="lazy" data-path="${esc(p)}" src="${esc(u[p] || "")}" alt="handwritten solution">`).join("")}</details>`;
   if (isAdmin) {
     $("#exAttempt", root).onchange = async e => {
       const note = e.target.checked ? (await modal({ title: "Reason (optional)", body: `<label>Note<input id="nt" maxlength="200" placeholder="e.g. left the window open"></label>`,
@@ -138,27 +138,85 @@ export async function showAttempt(root, id, ctx) {
     }));
   }
 
-  $$(".qrow", root).forEach(tr => tr.addEventListener("click", async () => {
-    const pos = +tr.dataset.q;
+  let urlsJob = null, solsJob = null;
+  const getUrls = () => {
+    if (urls) return Promise.resolve(urls);
+    if (!urlsJob) urlsJob = api.mediaUrls(qs.flatMap(mediaPaths)).then(u => (urls = u)).finally(() => { urlsJob = null; });
+    return urlsJob;
+  };
+  const getSols = () => {
+    if (sols) return Promise.resolve(sols);
+    if (!solsJob) solsJob = api.solutions(a.question_ids).then(list => (sols = Object.fromEntries(list.map(x => [x.question_id, x])))).finally(() => { solsJob = null; });
+    return solsJob;
+  };
+
+  const opening = new Set();
+  async function openDetail(pos) {
     const det = $(`[data-detail="${pos}"]`, root);
-    if (!det.hidden) { det.hidden = true; return; }
+    if (!det || opening.has(pos)) return;
+    const cell = det.firstElementChild;
     const d = rows.find(x => x.position === pos);
-    const q = qById[d.question_id];
-    if (!q) { det.firstElementChild.innerHTML = `<p class="muted">This question is no longer available.</p>`; det.hidden = false; return; }
-    urls = urls || await api.mediaUrls(qs.flatMap(mediaPaths));
-    let sol = null;
-    if (d.correct_answer) {
-      if (!sols) { try { sols = Object.fromEntries((await api.solutions(a.question_ids)).map(x => [x.question_id, x])); } catch (_) { sols = {}; } }
-      sol = sols[q.id] || null;
-      if (sol && (sol.images || []).length) Object.assign(urls, await api.mediaUrls(sol.images).catch(() => ({})));
-    }
-    det.firstElementChild.innerHTML = `<div class="detail-grid">
-      <div><div class="paper paper-small">${renderQuestion(q, urls, { number: pos, answer: d.answer, crossed: new Set(d.crossed), correct: d.correct_answer })}</div>${solutionHtml(sol, urls)}</div>
+    const q = d && qById[d.question_id];
+    if (!q) { cell.innerHTML = `<p class="muted">This question is no longer available.</p>`; det.hidden = false; return; }
+    opening.add(pos);
+    cell.innerHTML = `<p class="muted">Loading question ${pos}…</p>`;
+    det.hidden = false;
+    try {
+      let u = {}, sol = null, solFailed = false;
+      try { u = { ...(await getUrls()) }; } catch (_) {}
+      if (d.correct_answer) {
+        try { sol = (await getSols())[q.id] || null; } catch (_) { solFailed = true; }
+        if (sol && (sol.images || []).length) Object.assign(u, await api.mediaUrls(sol.images).catch(() => ({})));
+      }
+      cell.innerHTML = `<div class="detail-grid">
+      <div><div class="paper paper-small">${renderQuestion(q, u, { number: pos, answer: d.answer, crossed: new Set(d.crossed), correct: d.correct_answer, code: isAdmin })}</div>${solutionHtml(sol, u)}${solFailed ? `<p class="muted small">The worked solution couldn't be loaded. <button class="btn btn-ghost btn-sm" data-reopen="${pos}">Try again</button></p>` : ""}</div>
       <div><h3>What happened</h3>${eventLog(d.events)}
       ${staff ? `<p class="muted small">${esc(q.id)}${d.note ? ` · note: ${esc(d.note)}` : ""}</p>` : `<p><button class="btn btn-ghost btn-sm" data-report="${esc(q.id)}">Report a problem with this question</button></p>`}</div></div>`;
-    det.hidden = false;
-    det.querySelector("[data-report]")?.addEventListener("click", () => reportProblem(q.id, a.id));
+      cell.querySelector("[data-report]")?.addEventListener("click", () => reportProblem(q.id, a.id));
+    } catch (e) {
+      console.error(e);
+      cell.innerHTML = `<p class="err">Question ${pos} couldn't be loaded. Check your internet connection.</p><p><button class="btn btn-sm" data-reopen="${pos}">Try again</button></p>`;
+    } finally { opening.delete(pos); }
+  }
+
+  $$(".qrow", root).forEach(tr => tr.addEventListener("click", () => {
+    const pos = +tr.dataset.q;
+    const det = $(`[data-detail="${pos}"]`, root);
+    if (opening.has(pos)) return;
+    if (!det.hidden) { det.hidden = true; return; }
+    openDetail(pos);
   }));
+
+  const repaired = new Set();
+  root._reviewAbort?.abort();
+  const sig = (root._reviewAbort = new AbortController()).signal;
+  root.addEventListener("click", e => {
+    const re = e.target.closest("[data-reopen]");
+    if (re) { e.stopPropagation(); openDetail(+re.dataset.reopen); return; }
+    const b = e.target.closest("[data-retry]");
+    if (b) { b.disabled = true; b.textContent = "Loading…"; repairPicture(b.dataset.retry, true); }
+  }, { signal: sig });
+  root.addEventListener("error", e => {
+    const im = e.target;
+    if (im.tagName === "IMG" && im.dataset.path) repairPicture(im.dataset.path, false);
+  }, { capture: true, signal: sig });
+  const retryBtn = path => { const b = document.createElement("button"); b.type = "button"; b.className = "img-retry"; b.dataset.retry = path; b.textContent = "Picture didn't load — tap to try again"; return b; };
+  const giveUp = im => { if (im.dataset.gaveUp) return; im.dataset.gaveUp = "1"; im.style.display = "none"; im.after(retryBtn(im.dataset.path)); };
+  async function repairPicture(path, manual) {
+    const imgs = $$(`img[data-path="${CSS.escape(path)}"]`, root);
+    if (!manual && repaired.has(path)) { imgs.forEach(giveUp); return; }
+    repaired.add(path);
+    try {
+      const fresh = (await api.mediaUrls([path], true))[path];
+      if (!fresh) throw new Error("no address");
+      if (urls) urls[path] = fresh;
+      $$(`button.img-retry[data-retry="${CSS.escape(path)}"]`, root).forEach(b => b.remove());
+      imgs.forEach(im => { delete im.dataset.gaveUp; im.style.display = ""; im.src = fresh; });
+    } catch (_) {
+      imgs.forEach(giveUp);
+      $$(`button.img-retry[data-retry="${CSS.escape(path)}"]`, root).forEach(b => { b.disabled = false; b.textContent = "Picture didn't load — tap to try again"; });
+    }
+  }
 }
 
 export async function editItemDialog(d, targetMs) {
