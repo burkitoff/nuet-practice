@@ -73,7 +73,7 @@ export async function showPrint(root, ctx, mockId) {
       </div>
       <div class="toolbar"><button class="btn btn-primary" id="ppBook" disabled>Print booklet</button><button class="btn btn-primary" id="ppSheets">Print answer sheets</button>
         <a class="btn btn-ghost" href="#/admin/scan">Scan answer sheets</a><span class="grow"></span><span class="muted small" id="ppInfo">Laying out pages…</span></div>
-      <p class="muted small">Print the booklet on A4 and choose <b>Booklet</b> (or 2 pages per sheet) in the printer settings. Print the answer sheets separately, one A4 page each, at 100% size (no “fit to page”). Students' answer sheets are read back with <a href="#/admin/scan">Scan answer sheets</a>.</p>
+      <p class="muted small">Print the booklet on A4 and choose <b>2 pages per sheet</b> in the printer settings, then staple. Print the answer sheets separately, one A4 page each, at 100% size (no “fit to page”). Students' answer sheets are read back with <a href="#/admin/scan">Scan answer sheets</a>.</p>
     </section>
     <div class="pp-tabs tabs subtabs"><a href="#" data-show="book" class="on">Booklet</a><a href="#" data-show="sheets">Answer sheets</a></div>
     <div class="pp-preview" id="ppPrevBook"><div class="pp-pages" id="ppBookPages"></div></div>
@@ -128,10 +128,9 @@ export async function showPrint(root, ctx, mockId) {
     const body = pages.map((pg, k) => `<section class="pp-page"><div class="pp-body">${pg.map(({ i, h }) =>
       h > H ? `<div class="pp-fit" style="zoom:${(H / h).toFixed(3)}">${blocksHtml[i]}</div>` : blocksHtml[i]).join("")}</div>
       <div class="pp-foot"><span>${k + 2}</span><em>${esc(code)}</em></div></section>`);
-    const total = 1 + body.length, pad = (4 - (total % 4)) % 4;
-    for (let k = 0; k < pad; k++) body.push(`<section class="pp-page pp-blank"><div class="pp-blank-t">BLANK PAGE</div><div class="pp-foot"><span>${total + k + 1}</span><em>${esc(code)}</em></div></section>`);
+    const total = 1 + body.length;
     $("#ppBookPages", root).innerHTML = cover() + body.join("");
-    $("#ppInfo", root).textContent = `Booklet: ${total + pad} A4 pages (${pad ? `${pad} blank added so it folds into an A5 booklet` : "folds into an A5 booklet"}) · ${groupStudents().length && named ? groupStudents().length + " named + " : ""}${blanks} blank answer sheet${blanks === 1 ? "" : "s"}`;
+    $("#ppInfo", root).textContent = `Booklet: ${total} A4 pages · ${groupStudents().length && named ? groupStudents().length + " named + " : ""}${blanks} blank answer sheet${blanks === 1 ? "" : "s"}`;
     $("#ppBook", root).disabled = false;
   }
   function drawSheets() {
