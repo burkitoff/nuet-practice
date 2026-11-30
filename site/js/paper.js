@@ -67,12 +67,56 @@ function svgToCanvas(svg, dpi) {
   });
 }
 
+const GIF1 = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const h2cBase = {};
+function h2cBaseline(fam, size) {
+  const k = fam + " " + size;
+  if (h2cBase[k] != null) return h2cBase[k];
+  const box = document.createElement("div"), img = document.createElement("img"), span = document.createElement("span");
+  box.style.cssText = "visibility:hidden;margin:0;padding:0;white-space:nowrap";
+  box.style.fontFamily = fam; box.style.fontSize = size;
+  img.src = GIF1; img.width = 1; img.height = 1; img.style.cssText = "margin:0;padding:0;vertical-align:baseline";
+  span.style.fontFamily = fam; span.style.fontSize = size; span.style.margin = "0"; span.style.padding = "0";
+  span.textContent = "Hidden Text";
+  box.append(span, img); document.body.append(box);
+  const v = img.offsetTop - span.offsetTop + 2;
+  box.remove();
+  return (h2cBase[k] = v);
+}
+
+function fixMathBaselines(d) {
+  const win = d.defaultView, fixes = [];
+  d.querySelectorAll(".katex-html *").forEach(el => {
+    const t = [...el.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim());
+    if (!t) return;
+    const cs = win.getComputedStyle(el);
+    const r = d.createRange(); r.selectNodeContents(t);
+    const rect = r.getClientRects()[0];
+    if (!rect) return;
+    const mk = d.createElement("span");
+    mk.style.cssText = "display:inline-block;width:0;height:0;margin:0;padding:0;border:0;vertical-align:baseline";
+    t.after(mk);
+    const base = mk.getBoundingClientRect().bottom - rect.top;
+    mk.remove();
+    const adj = base + 1 - h2cBaseline(cs.fontFamily, cs.fontSize);
+    if (Math.abs(adj) >= 0.3) fixes.push([el, cs, adj]);
+  });
+  fixes.forEach(([el, cs, adj]) => {
+    const top = cs.position === "relative" ? parseFloat(cs.top) || 0 : 0;
+    if (cs.position === "static") el.style.position = "relative";
+    if (cs.position === "static" || cs.position === "relative") el.style.top = (top + adj).toFixed(2) + "px";
+  });
+  return fixes.length;
+}
+
 async function pageCanvas(node, scale) {
   const c = await window.html2canvas(node, {
     scale, useCORS: true, backgroundColor: "#ffffff", logging: false,
-    onclone: d => {
+    onclone: async d => {
       d.querySelectorAll(".pp-preview").forEach(e => { e.style.zoom = "1"; });
       d.querySelectorAll(".pp-page").forEach(e => { e.style.boxShadow = "none"; e.style.margin = "0"; });
+      if (d.fonts && d.fonts.ready) await d.fonts.ready;
+      fixMathBaselines(d);
     },
   });
   return c;
