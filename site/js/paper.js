@@ -7,6 +7,8 @@ import { $, $$, esc, toast } from "./util.js";
 
 const QR_GEN = "../vendor/qrcode-generator-1.4.4/qrcode.min.js";
 const QR_READ = "../vendor/jsqr-1.4.0/jsQR.min.js";
+const PDF_LIB = "../vendor/jspdf-2.5.2/jspdf.umd.min.js";
+const H2C = "../vendor/html2canvas-1.4.1/html2canvas.min.js";
 const LOGO = "/img/logo.svg";
 const MM = 96 / 25.4;
 const BODY_H = 250, GAP = 14;
@@ -41,6 +43,58 @@ function printNode(node, title) {
   setTimeout(() => window.print(), 50);
 }
 
+let logoData = null;
+async function logoDataUrl() {
+  if (logoData) return logoData;
+  try {
+    const txt = await (await fetch(LOGO)).text();
+    logoData = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(txt);
+  } catch (_) { logoData = ""; }
+  return logoData;
+}
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+const fileSafe = t => t.replace(/[^\w.-]+/g, "_");
+
+function svgToCanvas(svg, dpi) {
+  return new Promise((res, rej) => {
+    const px = mm => Math.round(mm / 25.4 * dpi);
+    const c = document.createElement("canvas"); c.width = px(SHEET.W); c.height = px(SHEET.H);
+    const img = new Image();
+    img.onload = () => { const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); res(c); };
+    img.onerror = () => rej(new Error("Couldn't draw an answer sheet."));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  });
+}
+
+async function pageCanvas(node, scale) {
+  const c = await window.html2canvas(node, {
+    scale, useCORS: true, backgroundColor: "#ffffff", logging: false,
+    onclone: d => {
+      d.querySelectorAll(".pp-preview").forEach(e => { e.style.zoom = "1"; });
+      d.querySelectorAll(".pp-page").forEach(e => { e.style.boxShadow = "none"; e.style.margin = "0"; });
+    },
+  });
+  return c;
+}
+
+async function savePdf(canvases, { twoUp, name, type, quality }) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: "mm", format: "a4", orientation: twoUp ? "landscape" : "portrait", compress: true });
+  const fmt = type === "png" ? "PNG" : "JPEG";
+  const data = c => (fmt === "PNG" ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", quality || 0.9));
+  if (twoUp) {
+    for (let i = 0; i < canvases.length; i += 2) {
+      if (i) doc.addPage("a4", "landscape");
+      doc.addImage(data(canvases[i]), fmt, 0, 0, 148.5, 210, undefined, "FAST");
+      if (canvases[i + 1]) doc.addImage(data(canvases[i + 1]), fmt, 148.5, 0, 148.5, 210, undefined, "FAST");
+    }
+  } else {
+    canvases.forEach((c, i) => { if (i) doc.addPage("a4", "portrait"); doc.addImage(data(c), fmt, 0, 0, 210, 297, undefined, "FAST"); });
+  }
+  doc.save(fileSafe(name) + ".pdf");
+}
+
 function waitImages(el) {
   return Promise.all($$("img", el).map(img => (img.complete ? Promise.resolve() : new Promise(r => { img.onload = img.onerror = r; }))));
 }
@@ -71,9 +125,12 @@ export async function showPrint(root, ctx, mockId) {
         <label class="check"><input type="checkbox" id="ppNamed"> One named answer sheet per student of the group</label>
         <label>Blank answer sheets <input type="number" id="ppBlank" min="0" max="200" value="${blanks}" style="width:5em"></label>
       </div>
-      <div class="toolbar"><button class="btn btn-primary" id="ppBook" disabled>Print booklet</button><button class="btn btn-primary" id="ppSheets">Print answer sheets</button>
-        <a class="btn btn-ghost" href="#/admin/scan">Scan answer sheets</a><span class="grow"></span><span class="muted small" id="ppInfo">Laying out pages…</span></div>
-      <p class="muted small">Print the booklet on A4 and choose <b>2 pages per sheet</b> in the printer settings, then staple. Print the answer sheets separately, one A4 page each, at 100% size (no “fit to page”). Students' answer sheets are read back with <a href="#/admin/scan">Scan answer sheets</a>.</p>
+      <div class="toolbar"><button class="btn btn-primary" id="ppBookPdf" disabled>Download booklet PDF</button><button class="btn btn-primary" id="ppSheetsPdf">Download answer sheets PDF</button>
+        <label class="small check-inline"><input type="checkbox" id="ppTwoUp"> Booklet already 2 pages per A4 sheet</label>
+        <span class="grow"></span><span class="muted small" id="ppInfo">Laying out pages…</span></div>
+      <div class="toolbar"><button class="btn btn-ghost btn-sm" id="ppBook" disabled>Print booklet in browser</button><button class="btn btn-ghost btn-sm" id="ppSheets">Print answer sheets in browser</button>
+        <a class="btn btn-ghost btn-sm" href="#/admin/scan">Scan answer sheets</a></div>
+      <p class="muted small">Open the booklet PDF and print it on A4 with <b>Layout → 2 pages per sheet</b> (pages 1–2 on the first sheet, 3–4 on the next, …), then staple. If you tick “already 2 pages per A4 sheet”, the PDF is made that way and you print it normally. Print the answer sheets one A4 page each, at <b>100% scale</b>. Students' answer sheets are read back with <a href="#/admin/scan">Scan answer sheets</a>.</p>
     </section>
     <div class="pp-tabs tabs subtabs"><a href="#" data-show="book" class="on">Booklet</a><a href="#" data-show="sheets">Answer sheets</a></div>
     <div class="pp-preview" id="ppPrevBook"><div class="pp-pages" id="ppBookPages"></div></div>
@@ -104,7 +161,7 @@ export async function showPrint(root, ctx, mockId) {
     <div class="pp-cv-foot">Do not open this booklet until you are told to do so.</div>
   </section>`;
 
-  let blocksHtml = qs.map((q, i) => renderPrintQuestion(q, urls, i + 1));
+  let blocksHtml = qs.map((q, i) => renderPrintQuestion(q, urls, i + 1).replace(/<img /g, '<img crossorigin="anonymous" '));
   let pages = null;
   async function layoutBooklet() {
     const meas = $("#ppMeasure", root);
@@ -126,12 +183,53 @@ export async function showPrint(root, ctx, mockId) {
   function drawBooklet() {
     const H = BODY_H * MM;
     const body = pages.map((pg, k) => `<section class="pp-page"><div class="pp-body">${pg.map(({ i, h }) =>
-      h > H ? `<div class="pp-fit" style="zoom:${(H / h).toFixed(3)}">${blocksHtml[i]}</div>` : blocksHtml[i]).join("")}</div>
+      h > H ? `<div class="pp-fit" style="transform:scale(${(H / h).toFixed(3)});transform-origin:0 0;width:${(100 * h / H).toFixed(2)}%">${blocksHtml[i]}</div>` : blocksHtml[i]).join("")}</div>
       <div class="pp-foot"><span>${k + 2}</span><em>${esc(code)}</em></div></section>`);
     const total = 1 + body.length;
     $("#ppBookPages", root).innerHTML = cover() + body.join("");
     $("#ppInfo", root).textContent = `Booklet: ${total} A4 pages · ${groupStudents().length && named ? groupStudents().length + " named + " : ""}${blanks} blank answer sheet${blanks === 1 ? "" : "s"}`;
-    $("#ppBook", root).disabled = false;
+    $("#ppBook", root).disabled = false; $("#ppBookPdf", root).disabled = false;
+  }
+  function sheetList() { return [...(named ? groupStudents() : []), ...Array(Math.max(0, blanks)).fill(null)]; }
+  let busy = false;
+  async function withBusy(btn, fn) {
+    if (busy) return; busy = true;
+    const label = btn.textContent, info = $("#ppInfo", root), before = info.textContent;
+    btn.disabled = true;
+    try { await fn(t => { info.textContent = t; }); toast("PDF downloaded.", "good"); }
+    catch (err) { toast(err.message || String(err), "error"); }
+    finally { busy = false; btn.disabled = false; btn.textContent = label; info.textContent = before; }
+  }
+  function bookPdf(btn) {
+    return withBusy(btn, async say => {
+      say("Loading PDF tools…");
+      await Promise.all([loadScript(PDF_LIB), loadScript(H2C)]);
+      const nodes = $$("#ppBookPages > .pp-page", root);
+      await waitImages($("#ppBookPages", root));
+      const twoUp = $("#ppTwoUp", root).checked;
+      const cs = [];
+      for (let i = 0; i < nodes.length; i++) { say(`Making page ${i + 1} of ${nodes.length}…`); await nextFrame(); cs.push(await pageCanvas(nodes[i], 2.5)); }
+      say("Saving PDF…"); await nextFrame();
+      await savePdf(cs, { twoUp, name: `${code} booklet${twoUp ? " 2-up" : ""}`, type: "jpeg", quality: 0.9 });
+    });
+  }
+  function sheetsPdf(btn) {
+    const list = sheetList();
+    if (!list.length) return toast("Choose named sheets or a number of blank sheets first.", "warn");
+    return withBusy(btn, async say => {
+      say("Loading PDF tools…");
+      await loadScript(PDF_LIB);
+      const logo = await logoDataUrl();
+      const cs = [];
+      for (let i = 0; i < list.length; i++) {
+        say(`Making answer sheet ${i + 1} of ${list.length}…`); await nextFrame();
+        const s = list[i];
+        const svg = sheetSvg({ mock: m, qs, code, student: s, group: s ? s.group_code : grp, date: fmtD(date), subjectName: subjName(m), logo });
+        cs.push(await svgToCanvas(svg, 300));
+      }
+      say("Saving PDF…"); await nextFrame();
+      await savePdf(cs, { twoUp: false, name: `${code} answer sheets`, type: "png" });
+    });
   }
   function drawSheets() {
     const list = [...(named ? groupStudents() : []), ...Array(Math.max(0, blanks)).fill(null)];
@@ -162,6 +260,8 @@ export async function showPrint(root, ctx, mockId) {
       $("#ppPrevBook", root).hidden = tab.dataset.show !== "book"; $("#ppPrevSheets", root).hidden = tab.dataset.show !== "sheets";
       return;
     }
+    if (e.target.id === "ppBookPdf") return bookPdf(e.target);
+    if (e.target.id === "ppSheetsPdf") return sheetsPdf(e.target);
     if (e.target.id === "ppBook") printNode($("#ppBookPages", root), `${code} booklet`);
     if (e.target.id === "ppSheets") {
       const all = document.createElement("div"); all.className = "pp-pages"; all.innerHTML = drawSheets();

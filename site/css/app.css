@@ -420,12 +420,13 @@ h1 .subj-pill { font-family: var(--ui); font-weight: 700; }
 .pp-sheetpage { padding: 0; }
 .pp-sheetpage svg { display: block; }
 .pp-fit { overflow: hidden; }
+.check-inline { display: inline-flex; align-items: center; gap: 6px; }
 #printRoot { display: none; }
 @media print {
   body.print-mode > *:not(#printRoot) { display: none !important; }
-  body.print-mode { background: #fff !important; margin: 0 !important; }
+  html:has(body.print-mode), body.print-mode { background: #fff !important; margin: 0 !important; padding: 0 !important; height: auto !important; }
   body.print-mode #printRoot { display: block !important; }
-  body.print-mode .pp-page { margin: 0 !important; box-shadow: none !important; break-after: page; page-break-after: always; }
+  body.print-mode .pp-page { margin: 0 !important; box-shadow: none !important; height: 296mm; break-after: page; page-break-after: always; }
   body.print-mode .pp-page:last-child { break-after: auto; page-break-after: auto; }
   body.print-mode * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
