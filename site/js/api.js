@@ -10,6 +10,35 @@ function must({ data, error }) {
   return data;
 }
 
+async function paged(mk, size = 1000, par = 6) {
+  const { data, error, count } = await mk(true).range(0, size - 1);
+  if (error) throw new Error(error.message || String(error));
+  const out = [...data];
+  if (data.length < size) return out;
+  let from = size;
+  if (Number.isFinite(count)) {
+    const starts = [];
+    for (let f = size; f < count; f += size) starts.push(f);
+    for (let i = 0; i < starts.length; i += par) {
+      const pages = await Promise.all(starts.slice(i, i + par).map(async f => must(await mk(false).range(f, f + size - 1))));
+      for (const p of pages) out.push(...p);
+    }
+    if (out.length % size) return out;
+    from = out.length;
+  }
+  for (; ; from += size) {
+    const page = must(await mk(false).range(from, from + size - 1));
+    out.push(...page);
+    if (page.length < size) return out;
+  }
+}
+
+async function chunked(ids, n, fetch) {
+  const parts = [];
+  for (let i = 0; i < ids.length; i += n) parts.push(ids.slice(i, i + n));
+  return (await Promise.all(parts.map(fetch))).flat();
+}
+
 function createSupabaseApi() {
   const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -68,11 +97,7 @@ function createSupabaseApi() {
     },
     async questions(ids) {
       if (!ids.length) return [];
-      const out = [];
-      for (let i = 0; i < ids.length; i += 100) {
-        out.push(...must(await sb.from("questions").select("*").in("id", ids.slice(i, i + 100))));
-      }
-      return out;
+      return chunked(ids, 100, async part => must(await sb.from("questions").select("*").in("id", part)));
     },
     async mediaUrls(paths, force = false) {
       const now = Date.now(), res = {}, need = [];
@@ -91,9 +116,7 @@ function createSupabaseApi() {
 
     async solutions(ids) {
       if (!ids.length) return [];
-      const out = [];
-      for (let i = 0; i < ids.length; i += 100) out.push(...must(await sb.from("solutions").select("*").in("question_id", ids.slice(i, i + 100))));
-      return out;
+      return chunked(ids, 100, async part => must(await sb.from("solutions").select("*").in("question_id", part)));
     },
     async mocks() { return must(await sb.from("mocks").select("*").order("created_at", { ascending: false })); },
     async myAttempts() {
@@ -124,15 +147,12 @@ function createSupabaseApi() {
     async statsData(userId) {
       const cols = "attempt_id,user_id,question_id,position,answer,correct_answer,is_correct,locked,time_ms,first_seen_ms,first_answer_ms,last_answer_ms,visits,changes,flagged,crossed,events,excluded,time_override_ms,reviewed,admin_note";
       const scope = q => (userId === "*" ? q : q.eq("user_id", userId));
-      const attempts = must(await scope(sb.from("attempts").select("*").eq("status", "submitted")).order("started_at"));
+      const [attempts, all] = await Promise.all([
+        must(await scope(sb.from("attempts").select("*").eq("status", "submitted")).order("started_at")),
+        paged(c => scope(sb.from("attempt_items").select(cols, c ? { count: "exact" } : undefined)).order("attempt_id").order("position")),
+      ]);
       const ids = new Set(attempts.map(a => a.id));
-      const items = [];
-      for (let from = 0; ; from += 1000) {
-        const page = must(await scope(sb.from("attempt_items").select(cols)).order("attempt_id").order("position").range(from, from + 999));
-        items.push(...page.filter(i => ids.has(i.attempt_id)));
-        if (page.length < 1000) break;
-      }
-      return { attempts, items };
+      return { attempts, items: all.filter(i => ids.has(i.attempt_id)) };
     },
 
     async profiles() { return must(await sb.from("profiles").select("*").order("display_name")); },
@@ -156,24 +176,14 @@ function createSupabaseApi() {
     async saveGroup(g) { must(await sb.from("groups").upsert(g)); },
     async deleteGroup(code) { must(await sb.from("groups").delete().eq("code", code)); },
     async allQuestions() {
-      const out = [];
-      for (let from = 0; ; from += 1000) {
-        const page = must(await sb.from("questions").select("*").order("id").range(from, from + 999));
-        out.push(...page);
-        if (page.length < 1000) break;
-      }
-      return out;
+      return paged(c => sb.from("questions").select("*", c ? { count: "exact" } : undefined).order("id"));
     },
     async answerKeys(ids) {
       const me = await api.me();
       if (me.role === "teacher" && me.teacher_level !== "full") return {};
       const fn = me.role === "teacher" ? "teacher_answer_keys" : "admin_answer_keys";
       const out = {};
-      for (let from = 0; ; from += 1000) {
-        const page = must(await sb.rpc(fn, { p_ids: ids || null }).order("question_id").range(from, from + 999));
-        for (const r of page) out[r.question_id] = r.answer;
-        if (page.length < 1000) break;
-      }
+      for (const r of await paged(c => sb.rpc(fn, { p_ids: ids || null }, c ? { count: "exact" } : undefined).order("question_id"))) out[r.question_id] = r.answer;
       return out;
     },
     async saveMock(m) {
@@ -216,11 +226,7 @@ function createSupabaseApi() {
     async deleteTier(code) { must(await sb.from("tiers").delete().eq("code", code)); },
     async saveSkillLevel(l) { must(await sb.from("skill_levels").upsert(l)); },
     async itemsFor(attemptIds) {
-      const out = [];
-      for (let i = 0; i < attemptIds.length; i += 100) {
-        out.push(...must(await sb.from("attempt_items").select("attempt_id,question_id,position,answer").in("attempt_id", attemptIds.slice(i, i + 100))));
-      }
-      return out;
+      return chunked(attemptIds, 100, part => paged(c => sb.from("attempt_items").select("attempt_id,question_id,position,answer", c ? { count: "exact" } : undefined).in("attempt_id", part).order("attempt_id").order("position")));
     },
     async mockSkips() { return must(await sb.from("mock_skips").select("*")); },
     async recordPaper(mockId, userId, answers, takenAt) {

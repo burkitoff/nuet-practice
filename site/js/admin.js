@@ -4,6 +4,7 @@ import { accBar, ratioPill } from "./charts.js";
 import { renderQuestion, mediaPaths, lettersFor } from "./render.js";
 import { targetMs } from "./analytics.js";
 import { $, $$, esc, h, fmtDur, fmtDate, pct, fmtPct, toast, modal, randomPassword, downloadCsv } from "./util.js";
+import { levelMark, LEVELS as MOCK_LEVELS } from "./library.js";
 
 const TABS = [["class", "Class"], ["cleanup", "Data clean-up"], ["students", "Students"], ["mocks", "Mocks"], ["access", "Access"], ["questions", "Questions"]];
 const TEACH_TABS = [["class", "Class"], ["mocks", "Mocks"]];
@@ -20,14 +21,17 @@ function frame(root, tab, ctx, inner) {
   return $("#adminBody", root);
 }
 
-let cache = null;
+let cache = null, qCache = null;
+const Q_TTL = 300000;
 async function base(force) {
   if (cache && !force) return cache;
-  const [profiles, groups, questions] = await Promise.all([api.profiles(), api.groups(), api.allQuestions()]);
+  const fresh = qCache && Date.now() - qCache.at < Q_TTL;
+  const [profiles, groups, questions] = await Promise.all([api.profiles(), api.groups(), fresh ? qCache.questions : api.allQuestions()]);
+  if (!fresh) qCache = { at: Date.now(), questions };
   cache = { profiles, groups, questions, qById: Object.fromEntries(questions.map(q => [q.id, q])) };
   return cache;
 }
-export function clearAdminCache() { cache = null; }
+export function clearAdminCache() { cache = null; qCache = null; }
 export const adminBase = () => base();
 
 async function previewQuestion(qid, extra = "") {
@@ -412,7 +416,7 @@ export async function showMocks(root, ctx, sub) {
       const people = D.submitted(m.id, poolIds).size;
       const avg = sub_.length ? Math.round(sub_.reduce((t, x) => t + pct(x.score, x.total), 0) / sub_.length) : null;
       const open = D.assigns.filter(a => a.mock_id === m.id && D.aState(a) !== "finished" && inFilter(a));
-      return `<tr class="${m.published ? "" : "is-dim"}"><td class="num">${m.seq ?? ""}</td><td><b>${esc(m.title)}</b>${m.published ? "" : ' <span class="pill">hidden</span>'}${open.length ? ` <span class="pill pill-warn">assigned</span>` : ""}<div class="small muted">${esc(m.description)}</div></td>
+      return `<tr class="${m.published ? "" : "is-dim"}"><td class="num">${m.seq ?? ""}</td><td><b>${esc(m.title)}</b> ${levelMark(m)}${m.published ? "" : ' <span class="pill">hidden</span>'}${open.length ? ` <span class="pill pill-warn">assigned</span>` : ""}<div class="small muted">${esc(m.description)}</div></td>
         <td class="small">${m.question_ids.length}${nR || nP ? ` <span class="muted">(${nR} R / ${nP} P)</span>` : ""}</td><td class="small">${fmtDur(m.time_limit_sec * 1000, { sec: false })}</td>
         <td>${people ? `<span class="prog sm"><span style="width:${pool.length ? Math.round(100 * people / pool.length) : 0}%"></span></span> <span class="small">${people}/${pool.length}</span>` : `<span class="muted small">0/${pool.length}</span>`}</td>
         <td>${avg == null ? "" : accBar(avg)}</td>
@@ -519,6 +523,7 @@ export async function showMockEdit(root, id, ctx) {
           <label class="check"><input type="checkbox" name="everyone" ${m.group_codes ? "" : "checked"}> Everyone with full access <span class="muted small">(not free sign-ups)</span></label>
           ${groups.map(g => `<label class="check"><input type="checkbox" name="grp" value="${esc(g.code)}" ${m.group_codes?.includes(g.code) ? "checked" : ""}> ${esc(g.code)}</label>`).join("")}
         </fieldset>
+        ${ser ? `<label>Level<select name="level"><option value="">— none —</option>${[1, 2, 3].map(l => `<option value="${l}" ${m.level === l ? "selected" : ""}>${MOCK_LEVELS[l]} (${l} ${l === 1 ? "line" : "lines"})</option>`).join("")}</select></label>` : ""}
         <label>Attempts allowed per student<input name="max_attempts" type="number" min="1" max="20" value="${m.max_attempts}"></label>
         <label class="check"><input type="checkbox" name="show_review" ${m.show_review ? "checked" : ""}> Show correct answers after submitting</label>
         <label class="check"><input type="checkbox" name="reserve_questions" ${m.reserve_questions ? "checked" : ""}> Keep these questions out of Practice (so the mock stays unseen)</label>
@@ -596,7 +601,8 @@ export async function showMockEdit(root, id, ctx) {
     const grps = $$('[name="grp"]:checked', f).map(x => x.value);
     const row = { id: m.id, series_id: m.series_id, seq: m.seq, subject: subj, title: f.title.value.trim(), description: f.description.value.trim(), time_limit_sec: Math.round(+f.minutes.value * 60),
       question_ids: list, group_codes: f.everyone.checked || !grps.length ? null : grps, published: f.published.checked,
-      show_review: f.show_review.checked, reserve_questions: f.reserve_questions.checked, max_attempts: +f.max_attempts.value || 1 };
+      show_review: f.show_review.checked, reserve_questions: f.reserve_questions.checked, max_attempts: +f.max_attempts.value || 1,
+      ...(f.level ? { level: f.level.value ? +f.level.value : null } : {}) };
     try { await api.saveMock(row); toast("Saved", "good"); ctx.go(`#/admin/mocks/${m.series_id ? "library" : "custom"}`); } catch (err) { toast(err.message, "error"); }
   };
   $("#delMock", body)?.addEventListener("click", async () => {

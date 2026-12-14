@@ -9,6 +9,8 @@ const QR_GEN = "../vendor/qrcode-generator-1.4.4/qrcode.min.js";
 const QR_READ = "../vendor/jsqr-1.4.0/jsQR.min.js";
 const PDF_LIB = "../vendor/jspdf-2.5.2/jspdf.umd.min.js";
 const H2C = "../vendor/html2canvas-1.4.1/html2canvas.min.js";
+const MJ = "../vendor/mathjax-3.2.2/tex-svg-full.js";
+const PAGE_PX = 11.5 * 96 / 72, EX = 0.5209, MATH_RES = 4;
 const LOGO = "/img/logo.svg";
 const MM = 96 / 25.4;
 const BODY_H = 250, GAP = 14;
@@ -51,6 +53,62 @@ async function logoDataUrl() {
     logoData = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(txt);
   } catch (_) { logoData = ""; }
   return logoData;
+}
+
+async function loadMathJax() {
+  if (!window.MathJax || !window.MathJax.tex2svg) {
+    window.MathJax = { startup: { typeset: false }, options: { enableMenu: false }, svg: { fontCache: "none" } };
+    await loadScript(MJ);
+  }
+  await window.MathJax.startup.promise;
+  return window.MathJax;
+}
+
+async function svgMath(html, mj) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  const px = v => (parseFloat(v) * EX * PAGE_PX).toFixed(2) + "px";
+  t.content.querySelectorAll(".katex").forEach(k => {
+    const ann = k.querySelector('annotation[encoding="application/x-tex"]');
+    if (!ann) return;
+    const holder = k.parentElement && k.parentElement.classList.contains("katex-display") ? k.parentElement : k;
+    const display = holder !== k;
+    let svg;
+    try {
+      const out = mj.tex2svg(display ? ann.textContent : "\\displaystyle " + ann.textContent, { display });
+      if (out.querySelector("[data-mjx-error], [data-mml-node='merror'], [data-mml-node='mtext'][fill='red']")) return;
+      svg = out.querySelector("svg");
+    } catch (_) { return; }
+    if (!svg) return;
+    ["width", "height"].forEach(a => { const v = svg.getAttribute(a); if (v && /ex$/.test(v)) svg.setAttribute(a, px(v)); });
+    svg.setAttribute("style", (svg.getAttribute("style") || "").replace(/(-?[\d.]+)ex/g, (_, v) => px(v)));
+    svg.removeAttribute("focusable"); svg.removeAttribute("role");
+    svg.setAttribute("aria-label", ann.textContent);
+    const wrap = document.createElement(display ? "div" : "span");
+    wrap.className = display ? "pp-math pp-math-d" : "pp-math";
+    wrap.append(svg);
+    holder.replaceWith(wrap);
+  });
+  await Promise.all([...t.content.querySelectorAll(".pp-math svg")].map(async svg => {
+    try {
+      const w = parseFloat(svg.getAttribute("width")), h = parseFloat(svg.getAttribute("height"));
+      if (!(w > 0 && h > 0)) return;
+      svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      const img = new Image();
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = Math.ceil(w * MATH_RES); c.height = Math.ceil(h * MATH_RES);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      const png = document.createElement("img");
+      png.src = c.toDataURL("image/png");
+      png.width = w; png.height = h;
+      png.alt = svg.getAttribute("aria-label") || "";
+      png.setAttribute("style", svg.getAttribute("style") || "");
+      svg.replaceWith(png);
+    } catch (_) {}
+  }));
+  return t.innerHTML;
 }
 
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -206,6 +264,10 @@ export async function showPrint(root, ctx, mockId) {
   </section>`;
 
   let blocksHtml = qs.map((q, i) => renderPrintQuestion(q, urls, i + 1).replace(/<img /g, '<img crossorigin="anonymous" '));
+  if (blocksHtml.some(h => h.includes("katex"))) {
+    try { const mj = await loadMathJax(); blocksHtml = await Promise.all(blocksHtml.map(h => svgMath(h, mj))); }
+    catch (_) {}
+  }
   let pages = null;
   async function layoutBooklet() {
     const meas = $("#ppMeasure", root);

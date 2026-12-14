@@ -56,12 +56,16 @@ export async function startMockFlow(r, ctx) {
   try { ctx.go(`#/run/${await api.startMock(m.id)}`); } catch (err) { toast(err.message, "error"); }
 }
 
+export const LEVELS = { 1: "Entry", 2: "Medium", 3: "Hard" };
+export const levelMark = m => m && LEVELS[m.level] ? `<span class="lv lv-${m.level}" role="img" aria-label="${LEVELS[m.level]} level">${"<i></i>".repeat(m.level)}</span>` : "";
+const levelTitle = m => m && LEVELS[m.level] ? ` — ${LEVELS[m.level]} level` : "";
+
 const LOCK = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`;
 
 function tile(r, lib) {
   const m = r.mock, last = lib.lastAttempt(m.id), open = lib.openAttempt(m.id);
-  const label = m.title;
-  const n = `<span class="lt-n">${r.seq ?? "•"}</span>`;
+  const label = m.title + levelTitle(m);
+  const n = `<span class="lt-n">${r.seq ?? "•"}</span>${levelMark(m)}`;
   if (r.state === "in_progress" && open) return `<a class="lt lt-go" href="#/run/${open.id}" title="${esc(label)}">${n}<span class="lt-s">Continue</span></a>`;
   if (r.state === "available") return `<button class="lt lt-go${r.assignment_id && !r.closed_at ? " lt-asg" : ""}" data-start="${m.id}" title="${esc(label)}${r.assignment_id && !r.closed_at ? " — assigned to you" : ""}">${n}<span class="lt-s">${last ? "Retake" : "Start"}</span></button>`;
   if (r.state === "done" && last) return `<a class="lt lt-done" href="#/attempt/${last.id}" title="${esc(label)}">${n}<span class="lt-s">${last.score ?? 0}/${last.total}</span></a>`;
@@ -137,7 +141,7 @@ export async function showMocksPage(root, ctx) {
       return `<div class="row-item"><div><b>${esc(r.mock.title)}</b><div class="muted small">${r.mock.question_ids.length} questions · ${fmtDur(r.time_limit_sec * 1000, { sec: false })}${r.mock.description ? " · " + esc(r.mock.description) : ""}${r.used ? ` · taken ${r.used}×` : ""}</div></div>
         ${r.state === "in_progress" && open ? `<a class="btn" href="#/run/${open.id}">Continue</a>` : r.state === "available" ? `<button class="btn btn-primary" data-start="${r.mock.id}">Start</button>` : last ? `<a class="btn btn-ghost" href="#/attempt/${last.id}">${last.score ?? 0}/${last.total} · Review</a>` : `<span class="muted small">${r.state === "missed" ? "missed" : "done"}</span>`}</div>`;
     }).join("")}</section>` : ""}
-    ${lib.rows.length ? `<p class="muted small lib-legend"><span class="lt-key lt-go"></span> open <span class="lt-key lt-done"></span> done (your score) <span class="lt-key lt-lock"></span> opens after the previous one ${lib.rows.some(r => r.state === "locked_tier") ? '<span class="lt-key lt-plan"></span> full access only' : ""}</p>` : `<div class="card empty"><p class="muted">No ${lib.subject === "math" ? "Math " : ""}mocks yet.</p></div>`}
+    ${lib.rows.length ? `<p class="muted small lib-legend"><span class="lt-key lt-go"></span> open <span class="lt-key lt-done"></span> done (your score) <span class="lt-key lt-lock"></span> opens after the previous one ${lib.rows.some(r => r.state === "locked_tier") ? '<span class="lt-key lt-plan"></span> full access only' : ""}${lib.rows.some(r => r.mock.level) ? ' · level: <span class="lv lv-1"><i></i></span> Entry <span class="lv lv-2"><i></i><i></i></span> Medium <span class="lv lv-3"><i></i><i></i><i></i></span> Hard' : ""}</p>` : `<div class="card empty"><p class="muted">No ${lib.subject === "math" ? "Math " : ""}mocks yet.</p></div>`}
   </div>`;
   root.onclick = e => {
     const sw = e.target.closest("[data-switch]");
