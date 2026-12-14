@@ -23,10 +23,14 @@ export async function showStats(root, userId, ctx) {
   let who = ctx.me;
   if (userId !== ctx.me.id) who = (await api.profiles()).find(p => p.id === userId) || { display_name: "Student" };
   const subj = ctx.subject;
+  const own = userId === ctx.me.id;
   const data = await api.statsData(userId);
-  const attempts = data.attempts.filter(a => (a.subject || "ct") === subj);
+  const inSubj = data.attempts.filter(a => (a.subject || "ct") === subj);
+  const hiddenAtts = own ? inSubj.filter(a => a.self_hidden) : [];
+  const attempts = own ? inSubj.filter(a => !a.self_hidden) : inSubj;
   const aIds = new Set(attempts.map(a => a.id));
-  const items = data.items.filter(i => aIds.has(i.attempt_id));
+  const items = data.items.filter(i => aIds.has(i.attempt_id) && !(own && i.self_hidden));
+  const hiddenQs = own ? data.items.filter(i => aIds.has(i.attempt_id) && i.self_hidden).length : 0;
   const qmeta = await loadQuestionMeta(items.map(i => i.question_id));
   const all = deriveItems(attempts, items, qmeta);
   let mode = "all", days = 0;
@@ -66,13 +70,14 @@ export async function showStats(root, userId, ctx) {
       ${th.some(t => t.n) ? `<section class="card"><h2>Stamina: position in the mock</h2><p class="muted small">If accuracy falls or blanks rise in the last third, time management — not knowledge — is costing marks.</p>
         <table class="tbl"><thead><tr><th>Part of the paper</th><th>Qs</th><th>Correct</th><th>Avg time</th><th>Blank</th><th>Rushed</th></tr></thead><tbody>
         ${th.map(t => `<tr><td>${t.label}</td><td>${t.n}</td><td>${accBar(t.acc)}</td><td>${fmtDur(t.avgMs)}</td><td>${t.blanks || ""}</td><td>${t.rushed || ""}</td></tr>`).join("")}</tbody></table></section>` : ""}
+      ${hiddenAtts.length || hiddenQs ? `<p class="note">Left out by you: ${[hiddenAtts.length ? `${hiddenAtts.length} attempt${hiddenAtts.length === 1 ? "" : "s"}` : "", hiddenQs ? `${hiddenQs} question${hiddenQs === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")}. Open an attempt's review to count it again.</p>` : ""}
       <section class="card"><h2>All sessions</h2><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>Title</th><th>Score</th><th></th></tr></thead><tbody>
-        ${atts.slice().reverse().map(a => `<tr><td>${fmtDate(a.started_at)}</td><td>${a.paper ? "mock (paper)" : a.mode}</td><td>${esc(a.title)}</td><td>${a.score ?? "–"}/${a.total}</td><td><a href="#/attempt/${a.id}">Review →</a></td></tr>`).join("")}
+        ${atts.concat(hiddenAtts.filter(a => (mode === "all" || a.mode === mode) && Date.parse(a.started_at) >= since)).sort((x, y) => y.started_at.localeCompare(x.started_at)).map(a => `<tr class="${a.self_hidden ? "is-excluded" : ""}"><td>${fmtDate(a.started_at)}</td><td>${a.paper ? "mock (paper)" : a.mode}</td><td>${esc(a.title)}${a.self_hidden ? ' <span class="pill">left out</span>' : ""}</td><td>${a.score ?? "–"}/${a.total}</td><td><a href="#/attempt/${a.id}">Review →</a></td></tr>`).join("")}
       </tbody></table></section>`;
   }
 
   root.innerHTML = `<div class="page">
-    <p class="crumbs"><a href="#/">Home</a>${userId !== ctx.me.id ? ` › <a href="${ctx.me.role === "admin" ? "#/admin/class" : "#/teach"}">Class</a>` : ""} › Statistics</p>
+    <p class="crumbs"><a href="#/">Home</a>${userId !== ctx.me.id ? ` › <a href="${ctx.me.role === "admin" ? "#/admin/classes" : "#/teach/classes"}">Classes</a>${who.group_code ? ` › <a href="${ctx.me.role === "admin" ? "#/admin" : "#/teach"}/class/${encodeURIComponent(who.group_code)}">${esc(who.group_code)}</a>` : ""}` : ""} › Statistics</p>
     <div class="page-head"><h1>${userId === ctx.me.id ? "My statistics" : esc(who.display_name || who.username)} <span class="pill subj-pill">${esc(ctx.subjectName(subj))}</span></h1>
       <div class="filters">
         <select id="fMode" aria-label="Mode"><option value="all">Mocks + practice</option><option value="mock">Mocks only</option><option value="practice">Practice only</option></select>

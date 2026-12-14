@@ -153,7 +153,10 @@ export async function showMocksPage(root, ctx) {
 }
 
 async function weakestType(ctx) {
-  const { attempts, items } = await api.statsData(ctx.me.id);
+  const sd = await api.statsData(ctx.me.id);
+  const attempts = sd.attempts.filter(a => !a.self_hidden);
+  const keep = new Set(attempts.map(a => a.id));
+  const items = sd.items.filter(i => keep.has(i.attempt_id) && !i.self_hidden);
   if (items.length < 10) return null;
   const qmeta = await loadQuestionMeta(items.map(i => i.question_id));
   const ds = deriveItems(attempts, items, qmeta).filter(d => d.category !== "?" && d.subject === ctx.subject);

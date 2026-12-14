@@ -11,8 +11,9 @@ export async function showHome(root, ctx) {
   const attempts = allAttempts.filter(a => (a.subject || "ct") === subj);
   const open = attempts.filter(a => a.status === "in_progress" && a.mode === "mock");
   const done = attempts.filter(a => a.status === "submitted");
-  const recentQs = done.reduce((s, a) => s + a.total, 0);
-  const recentScore = done.reduce((s, a) => s + (a.score || 0), 0);
+  const counted = done.filter(a => !a.self_hidden);
+  const recentQs = counted.reduce((s, a) => s + a.total, 0);
+  const recentScore = counted.reduce((s, a) => s + (a.score || 0), 0);
   const prog = lib ? seriesProgress(lib) : [];
 
   root.innerHTML = `<div class="page">
@@ -48,7 +49,7 @@ export async function showHome(root, ctx) {
     <section class="card">
       <div class="card-head"><h2>Recent</h2><a href="#/stats">All statistics →</a></div>
       ${done.length ? `<p class="muted small">${recentQs} questions so far · ${fmtPct(pct(recentScore, recentQs))} correct</p>
-      <table class="tbl"><tbody>${done.slice(0, 8).map(a => `<tr><td>${fmtDate(a.started_at)}</td><td>${a.mode === "mock" ? (a.paper ? "Paper mock" : "Mock") : "Practice"}</td><td>${esc(a.title)}</td>
+      <table class="tbl"><tbody>${done.slice(0, 8).map(a => `<tr><td>${fmtDate(a.started_at)}</td><td>${a.mode === "mock" ? (a.paper ? "Paper mock" : "Mock") : "Practice"}</td><td>${esc(a.title)}${a.self_hidden ? ' <span class="pill">left out</span>' : ""}</td>
         <td><b>${a.score ?? 0}/${a.total}</b></td><td><a href="#/attempt/${a.id}">Review →</a></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing yet — start with a practice set or your first mock.</p>`}
     </section></div>`;
 

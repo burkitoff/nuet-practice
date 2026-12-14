@@ -461,3 +461,55 @@ h1 .subj-pill { font-family: var(--ui); font-weight: 700; }
 .sc-manual i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #e33; border: 2px solid #fff; pointer-events: none; }
 .sc-thumb { margin-top: 10px; }
 .sc-thumb canvas { border: 1px solid #ddd; }
+.settings-tabs { margin: -6px 0 14px; display: inline-flex; }
+.class-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.class-card { display: flex; flex-direction: column; gap: 8px; text-decoration: none; font-weight: 400; margin: 0; }
+.class-card:hover { border-color: var(--ink-2); }
+.cc-head b { font: 700 19px/1.2 var(--display); }
+.cc-nums { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: var(--ink-2); }
+.cc-todo { margin: 0; padding-left: 18px; font-size: 13px; color: var(--warn); }
+.class-tiles { margin-top: 4px; }
+.tile-warn b { color: var(--bad); }
+.class-tabs { display: inline-flex; margin-bottom: 12px; }
+.gb-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; align-items: center; }
+.gb-legend .sw { display: inline-block; width: 14px; height: 10px; border-radius: 3px; vertical-align: middle; }
+.gb-wrap { max-height: 75vh; }
+.gradebook { border-collapse: separate; border-spacing: 0; width: auto; }
+.gradebook th, .gradebook td { white-space: nowrap; }
+.gradebook thead th { position: sticky; top: 0; background: var(--surface); z-index: 2; vertical-align: bottom; }
+.gradebook .gb-name { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 130px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.gradebook thead .gb-name { z-index: 3; }
+.gradebook .gb-avg { text-align: right; padding-right: 12px; border-right: 1px solid var(--line); }
+.gradebook .gb-h { min-width: 64px; max-width: 96px; white-space: normal; font-size: 12.5px; line-height: 1.2; text-align: center; }
+.gradebook .gb-h a { font-weight: 700; }
+.gradebook .gb-c { text-align: center; font-variant-numeric: tabular-nums; border: 2px solid var(--surface); border-radius: 6px; padding: 4px 6px; position: relative; }
+.gradebook .gb-c a { text-decoration: none; font-weight: 800; display: block; }
+.gradebook .gb-c small { font-weight: 400; color: var(--ink-2); font-size: 11px; }
+.gb-p { font-style: normal; font-size: 9px; font-weight: 800; color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 3px; padding: 0 2px; margin-left: 3px; vertical-align: 2px; }
+.gradebook .gb-c.is-excluded a { opacity: .5; text-decoration: line-through; }
+.gb-skip, .gb-prog, .gb-up { color: var(--muted); font-size: 12px; }
+.gb-due { color: var(--warn); background: var(--warn-bg); font-size: 12px; font-weight: 700; }
+.gb-miss, .gb-miss-t { color: var(--bad); }
+.gradebook .gb-miss { background: var(--bad-bg); font-size: 12px; font-weight: 700; }
+.tabbar { display: none; }
+@media (max-width: 860px) {
+  .topbar nav { display: none; }
+  .tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; background: var(--surface); border-top: 1px solid var(--line);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; min-height: 48px; font-size: 11.5px; font-weight: 700;
+    color: var(--muted); text-decoration: none; border-radius: 10px; }
+  .tabbar a.on { color: var(--ink); background: var(--accent-2); }
+  .tabbar svg { width: 22px; height: 22px; }
+  #view { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  body:has(.tabbar) .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .detail-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .detail-actions .btn { white-space: normal; text-align: left; }
+  .class-grid { grid-template-columns: 1fr; }
+  .class-tabs, .settings-tabs { display: flex; overflow-x: auto; }
+  .gradebook .gb-name { min-width: 104px; max-width: 128px; }
+  .class-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .class-tiles .tile { padding: 8px; }
+  .class-tiles .tile b { font-size: 18px; }
+  .class-tiles .tile span { font-size: 11px; line-height: 1.25; display: block; }
+}
+@media print { .tabbar { display: none; } }

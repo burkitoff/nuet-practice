@@ -391,11 +391,12 @@ export async function showScan(root, ctx) {
   const keysBy = {};
   const keysFor = async id => (keysBy[id] = keysBy[id] || await api.answerKeys(qsOf(id).map(q => q.id)));
   let date = new Date().toISOString().slice(0, 10);
+  const cls = (ctx.query && ctx.query.get("class")) || "";
   const sheets = [];
   let seq = 0;
 
   root.innerHTML = `<div class="page wide">
-    <p class="crumbs"><a href="#/admin/mocks/library">Mocks</a> › scan answer sheets</p>
+    <p class="crumbs">${cls ? `<a href="#/admin/classes">Classes</a> › <a href="#/admin/class/${encodeURIComponent(cls)}/mocks">${esc(cls)}</a>` : `<a href="#/admin/mocks/library">Mocks</a>`} › scan answer sheets</p>
     <div class="toolbar"><h1 class="grow">Scan answer sheets</h1>
       <label class="small inline-form">Date of the paper mock <input type="date" id="scDate" value="${date}"></label></div>
     <section class="card sc-drop" id="scDrop">
@@ -483,7 +484,7 @@ export async function showScan(root, ctx) {
     return `<select data-mock><option value="">Choose the mock…</option>${bySeries.map(([t, ms]) => `<optgroup label="${esc(t)}">${ms.map(opt).join("")}</optgroup>`).join("")}${other.length ? `<optgroup label="Other mocks">${other.map(opt).join("")}</optgroup>` : ""}</select>`;
   }
   function studentSelect(s) {
-    const groups = [...new Set(students.map(p => p.group_code || ""))];
+    const groups = [...new Set(students.map(p => p.group_code || ""))].sort((x, y) => (y === cls) - (x === cls));
     return `<select data-user><option value="">Choose the student…</option>${groups.map(g => `<optgroup label="${esc(g || "No group")}">${students.filter(p => (p.group_code || "") === g).map(p => `<option value="${p.id}" ${p.id === s.userId ? "selected" : ""}>${esc(studentName(p))}${p.active ? "" : " (disabled)"}</option>`).join("")}</optgroup>`).join("")}</select>`;
   }
 

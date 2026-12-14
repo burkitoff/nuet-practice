@@ -25,6 +25,7 @@ export async function showAttempt(root, id, ctx) {
   const isAdmin = ctx.me.role === "admin";
   const isTeacher = ctx.me.role === "teacher" && a.user_id !== ctx.me.id;
   const staff = isAdmin || isTeacher;
+  const own = a.user_id === ctx.me.id && a.status === "submitted";
   let unreleased = false, items = rawItems;
   if (isTeacher && ctx.me.teacher_level === "full" && rawItems.some(i => i.locked && !i.correct_answer)) {
     const keys = await api.answerKeys(a.question_ids);
@@ -33,7 +34,7 @@ export async function showAttempt(root, id, ctx) {
   }
   const exBy = Object.fromEntries(items.map(i => [i.question_id, i]));
   const rows = deriveItems([{ ...a, excluded: false }], items.map(i => ({ ...i, excluded: false })), qById)
-    .map(d => ({ ...d, isExcluded: !!exBy[d.question_id].excluded || a.excluded, note: exBy[d.question_id].admin_note, overridden: exBy[d.question_id].time_override_ms != null }))
+    .map(d => ({ ...d, isExcluded: !!exBy[d.question_id].excluded || a.excluded, selfHidden: !!exBy[d.question_id].self_hidden, note: exBy[d.question_id].admin_note, overridden: exBy[d.question_id].time_override_ms != null }))
     .sort((x, y) => x.position - y.position);
   const ds = rows.filter(d => !d.isExcluded);
   const s = summarize(ds);
@@ -62,6 +63,9 @@ export async function showAttempt(root, id, ctx) {
         ${a.excluded ? `<p class="note">Your teacher has left this attempt out of your statistics${a.admin_note ? `: ${esc(a.admin_note)}` : ""}.</p>` : ""}
         ${!a.excluded && rows.some(d => d.isExcluded) ? `<p class="note">${rows.filter(d => d.isExcluded).length} question(s) are not counted in the statistics (set by your teacher).</p>` : ""}
       </div>
+      ${own ? `<div class="self-box"><label class="check small"><input type="checkbox" id="selfHide" ${a.self_hidden ? "checked" : ""}> Leave this ${isMock ? "mock" : "set"} out of my statistics</label>
+        <span class="muted small">For example, if you had seen these questions before. Only your own statistics change.</span></div>` : ""}
+      ${!own && staff && a.self_hidden ? `<p class="note">The student has left this attempt out of their own statistics. It still counts for you.</p>` : ""}
       ${isAdmin ? `<div class="admin-box"><label class="check small"><input type="checkbox" id="exAttempt" ${a.excluded ? "checked" : ""}> Leave this whole attempt out of statistics</label>
         <button class="btn btn-ghost btn-sm danger" id="delAttempt">Delete attempt</button></div>` : ""}
       <div class="bigscore"><span>${a.score ?? 0}</span>/<small>${a.total}</small><div class="muted">${fmtPct(pct(a.score, a.total))}</div></div>
@@ -106,7 +110,7 @@ export async function showAttempt(root, id, ctx) {
           <td class="small">${esc(L[d.subcategory] || d.subcategory)}</td>
           <td><span class="ans ans-${d.status}">${esc(d.answer || "—")}</span></td>
           <td>${esc(d.correct_answer || (reveal ? "" : "?"))}</td>
-          <td>${fmtDur(d.time_ms)}${d.overridden ? ` <span class="pill" title="Recorded ${fmtDur(d.raw_time_ms)}; corrected by teacher">edited</span>` : ""} ${d.isExcluded ? '<span class="pill">not counted</span>' : ""} ${d.stuck ? '<span class="pill pill-bad">stuck</span>' : d.rushed ? '<span class="pill pill-warn">rushed</span>' : ""}</td>
+          <td>${fmtDur(d.time_ms)}${d.overridden ? ` <span class="pill" title="Recorded ${fmtDur(d.raw_time_ms)}; corrected by teacher">edited</span>` : ""} ${d.isExcluded ? '<span class="pill">not counted</span>' : ""}${d.selfHidden ? `<span class="pill pill-self" title="${own ? "Left out of your statistics" : "The student left it out of their own statistics"}">left out</span>` : ""} ${d.stuck ? '<span class="pill pill-bad">stuck</span>' : d.rushed ? '<span class="pill pill-warn">rushed</span>' : ""}</td>
           <td>${d.decisionMs != null ? fmtDur(d.decisionMs) : "–"}</td>
           <td>${d.visits}</td>
           <td>${d.changes || ""}${d.change === "RW" ? ' <span class="pill pill-bad">R→W</span>' : d.change === "WR" ? ' <span class="pill pill-good">W→R</span>' : ""}</td>
@@ -137,6 +141,14 @@ export async function showAttempt(root, id, ctx) {
       if (await editItemDialog(d, tgt)) showAttempt(root, id, ctx);
     }));
   }
+
+  if (own) $("#selfHide", root).onchange = async e => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    try { await api.setMyHidden(a.id, on); a.self_hidden = on; toast(on ? "Left out of your statistics" : "Counted in your statistics again", "good"); }
+    catch (err) { e.target.checked = !on; toast(err.message, "error"); }
+    e.target.disabled = false;
+  };
 
   let urlsJob = null, solsJob = null;
   const getUrls = () => {
@@ -171,8 +183,24 @@ export async function showAttempt(root, id, ctx) {
       cell.innerHTML = `<div class="detail-grid">
       <div><div class="paper paper-small">${renderQuestion(q, u, { number: pos, answer: d.answer, crossed: new Set(d.crossed), correct: d.correct_answer, code: isAdmin })}</div>${solutionHtml(sol, u)}${solFailed ? `<p class="muted small">The worked solution couldn't be loaded. <button class="btn btn-ghost btn-sm" data-reopen="${pos}">Try again</button></p>` : ""}</div>
       <div><h3>What happened</h3>${eventLog(d.events)}
-      ${staff ? `<p class="muted small">${esc(q.id)}${d.note ? ` · note: ${esc(d.note)}` : ""}</p>` : `<p><button class="btn btn-ghost btn-sm" data-report="${esc(q.id)}">Report a problem with this question</button></p>`}</div></div>`;
+      ${staff ? `<p class="muted small">${esc(q.id)}${d.note ? ` · note: ${esc(d.note)}` : ""}</p>` : `<p class="detail-actions">${own ? `<button class="btn btn-ghost btn-sm" data-selfq="${esc(q.id)}" data-on="${d.selfHidden ? 0 : 1}">${d.selfHidden ? "Count it in my statistics again" : "Leave this question out of my statistics"}</button> ` : ""}<button class="btn btn-ghost btn-sm" data-report="${esc(q.id)}">Report a problem with this question</button></p>`}</div></div>`;
       cell.querySelector("[data-report]")?.addEventListener("click", () => reportProblem(q.id, a.id));
+      cell.querySelector("[data-selfq]")?.addEventListener("click", async ev => {
+        const b = ev.currentTarget, on = b.dataset.on === "1";
+        b.disabled = true;
+        try {
+          await api.setMyHidden(a.id, on, q.id);
+          d.selfHidden = on; exBy[q.id].self_hidden = on;
+          b.dataset.on = on ? "0" : "1";
+          b.textContent = on ? "Count it in my statistics again" : "Leave this question out of my statistics";
+          const row = $(`.qrow[data-q="${pos}"]`, root), cellT = row && row.children[4];
+          const pill = cellT && cellT.querySelector(".pill-self");
+          if (on && cellT && !pill) cellT.insertAdjacentHTML("beforeend", '<span class="pill pill-self">left out</span>');
+          if (!on && pill) pill.remove();
+          toast(on ? "Left out of your statistics" : "Counted again", "good");
+        } catch (err) { toast(err.message, "error"); }
+        b.disabled = false;
+      });
     } catch (e) {
       console.error(e);
       cell.innerHTML = `<p class="err">Question ${pos} couldn't be loaded. Check your internet connection.</p><p><button class="btn btn-sm" data-reopen="${pos}">Try again</button></p>`;

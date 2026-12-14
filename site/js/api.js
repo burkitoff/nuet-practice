@@ -145,7 +145,7 @@ function createSupabaseApi() {
       return must(await sb.rpc("submit_attempt", { p_attempt: id, p_items: items, p_elapsed_ms: elapsed, p_hidden_ms: hidden, p_auto: !!auto }));
     },
     async statsData(userId) {
-      const cols = "attempt_id,user_id,question_id,position,answer,correct_answer,is_correct,locked,time_ms,first_seen_ms,first_answer_ms,last_answer_ms,visits,changes,flagged,crossed,events,excluded,time_override_ms,reviewed,admin_note";
+      const cols = "attempt_id,user_id,question_id,position,answer,correct_answer,is_correct,locked,time_ms,first_seen_ms,first_answer_ms,last_answer_ms,visits,changes,flagged,crossed,events,excluded,time_override_ms,reviewed,admin_note,self_hidden";
       const scope = q => (userId === "*" ? q : q.eq("user_id", userId));
       const [attempts, all] = await Promise.all([
         must(await scope(sb.from("attempts").select("*").eq("status", "submitted")).order("started_at")),
@@ -153,6 +153,20 @@ function createSupabaseApi() {
       ]);
       const ids = new Set(attempts.map(a => a.id));
       return { attempts, items: all.filter(i => ids.has(i.attempt_id)) };
+    },
+    async statsDataFor(userIds) {
+      if (!userIds.length) return { attempts: [], items: [] };
+      const cols = "attempt_id,user_id,question_id,position,answer,correct_answer,is_correct,locked,time_ms,first_seen_ms,first_answer_ms,last_answer_ms,visits,changes,flagged,crossed,events,excluded,time_override_ms,reviewed,admin_note,self_hidden";
+      const [attempts, all] = await Promise.all([
+        chunked(userIds, 100, part => paged(c => sb.from("attempts").select("*", c ? { count: "exact" } : undefined).eq("status", "submitted").in("user_id", part).order("id"))),
+        chunked(userIds, 100, part => paged(c => sb.from("attempt_items").select(cols, c ? { count: "exact" } : undefined).in("user_id", part).order("attempt_id").order("position"))),
+      ]);
+      attempts.sort((a, b) => a.started_at.localeCompare(b.started_at));
+      const ids = new Set(attempts.map(a => a.id));
+      return { attempts, items: all.filter(i => ids.has(i.attempt_id)) };
+    },
+    async setMyHidden(attemptId, hidden, questionId) {
+      return must(await sb.rpc("set_my_hidden", { p_attempt: attemptId, p_hidden: !!hidden, p_question: questionId || null }));
     },
 
     async profiles() { return must(await sb.from("profiles").select("*").order("display_name")); },
@@ -203,7 +217,9 @@ function createSupabaseApi() {
     },
     async reports() { return must(await sb.from("question_reports").select("*").order("created_at", { ascending: false })); },
     async setReportStatus(id, status) { must(await sb.from("question_reports").update({ status }).eq("id", id)); },
-    async allAttempts() { return must(await sb.from("attempts").select("*").order("started_at", { ascending: false })); },
+    async allAttempts() {
+      return paged(c => sb.from("attempts").select("*", c ? { count: "exact" } : undefined).order("started_at", { ascending: false }).order("id"));
+    },
 
     async series() { return must(await sb.from("series").select("*").order("sort")); },
     async tiers() { return must(await sb.from("tiers").select("*").order("sort")); },

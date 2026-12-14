@@ -6,17 +6,23 @@ import { targetMs } from "./analytics.js";
 import { $, $$, esc, h, fmtDur, fmtDate, pct, fmtPct, toast, modal, randomPassword, downloadCsv } from "./util.js";
 import { levelMark, LEVELS as MOCK_LEVELS } from "./library.js";
 
-const TABS = [["class", "Class"], ["cleanup", "Data clean-up"], ["students", "Students"], ["mocks", "Mocks"], ["access", "Access"], ["questions", "Questions"]];
-const TEACH_TABS = [["class", "Class"], ["mocks", "Mocks"]];
+const TABS = [["classes", "Classes"], ["mocks", "Mocks"], ["students", "Students"], ["questions", "Questions"], ["settings", "Settings"]];
+const TEACH_TABS = [["classes", "Classes"], ["mocks", "Mocks"]];
+const SETTINGS = [["access", "Access"], ["cleanup", "Data clean-up"]];
+const NONE = "~signups";
 const isAdm = ctx => ctx.me.role === "admin";
 const P = ctx => (isAdm(ctx) ? "#/admin" : "#/teach");
 const subjOf = x => (x && x.subject) || "ct";
 const inSubj = ctx => x => subjOf(x) === ctx.subject;
+const classUrl = (ctx, code, tab) => `${P(ctx)}/class/${encodeURIComponent(code)}${tab ? "/" + tab : ""}`;
+const className = code => (code === NONE ? "No group (sign-ups)" : code);
 
 function frame(root, tab, ctx, inner) {
+  const top = SETTINGS.some(x => x[0] === tab) ? "settings" : tab;
   root.innerHTML = `<div class="page wide">
     <div class="page-head"><h1>${isAdm(ctx) ? "Admin" : "My groups"} <span class="pill subj-pill">${esc(ctx.subjectName(ctx.subject))}</span></h1>
-      <nav class="tabs">${(isAdm(ctx) ? TABS : TEACH_TABS).map(([k, l]) => `<a href="${P(ctx)}/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</nav></div>
+      <nav class="tabs">${(isAdm(ctx) ? TABS : TEACH_TABS).map(([k, l]) => `<a href="${P(ctx)}/${k}" class="${k === top ? "on" : ""}">${l}</a>`).join("")}</nav></div>
+    ${top === "settings" && isAdm(ctx) ? `<nav class="tabs subtabs settings-tabs">${SETTINGS.map(([k, l]) => `<a href="#/admin/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</nav>` : ""}
     <div id="adminBody">${inner || `<div class="loading">Loading…</div>`}</div></div>`;
   return $("#adminBody", root);
 }
@@ -43,76 +49,223 @@ async function previewQuestion(qid, extra = "") {
     buttons: [{ label: "Close", value: true }] });
 }
 
-export async function showClass(root, ctx) {
-  const body = frame(root, "class", ctx);
-  const { profiles, groups: allGroups, qById } = await base(true);
-  const groups = isAdm(ctx) ? allGroups : allGroups.filter(g => ctx.myGroups.includes(g.code));
-  const sd = await api.statsData("*");
+function classScope(D, ctx, code) {
+  const studs = D.students.filter(s => (code === NONE ? !s.group_code : s.group_code === code))
+    .sort((a, b) => (b.active - a.active) || (a.display_name || a.username).localeCompare(b.display_name || b.username));
+  const ids = new Set(studs.map(s => s.id));
+  const active = studs.filter(s => s.active);
+  const asg = D.sAssigns.filter(a => D.tOf(a).some(t => (code !== NONE && t.group_code === code) || ids.has(t.user_id)));
+  const mockAtts = D.atts.filter(a => a.mode === "mock" && ids.has(a.user_id) && a.mock_id);
+  const skips = D.skips.filter(k => ids.has(k.user_id));
+  const last = {};
+  const bump = (id, t) => { if (id && t && (!last[id] || t > last[id])) last[id] = t; };
+  mockAtts.forEach(a => bump(a.mock_id, a.started_at));
+  skips.forEach(k => bump(k.mock_id, k.created_at));
+  asg.forEach(a => bump(a.mock_id, a.opens_at));
+  const mocks = D.sMocks.filter(m => last[m.id]).sort((a, b) => last[b.id].localeCompare(last[a.id]));
+  const latest = (sid, mid) => mockAtts.filter(a => a.user_id === sid && a.mock_id === mid && a.status === "submitted").sort((a, b) => b.started_at.localeCompare(a.started_at));
+  const cell = (s, m) => {
+    const subs = latest(s.id, m.id);
+    if (subs.length) return { kind: "score", a: subs[0], n: subs.length };
+    if (mockAtts.some(a => a.user_id === s.id && a.mock_id === m.id && a.status === "in_progress")) return { kind: "progress" };
+    if (skips.some(k => k.user_id === s.id && k.mock_id === m.id)) return { kind: "skip" };
+    const as = asg.filter(a => a.mock_id === m.id && D.studentsOf(a).some(x => x.id === s.id));
+    if (!as.length) return { kind: "none" };
+    const late = as.every(a => D.aState(a) === "finished" || (a.deadline_at && Date.parse(a.deadline_at) < Date.now()));
+    if (late) return { kind: "missing" };
+    return as.some(a => D.aState(a) === "open") ? { kind: "due", a: as[0] } : { kind: "upcoming", a: as[0] };
+  };
+  const pctOf = a => pct(a.score, a.total);
+  const counted = c => c.kind === "score" && !c.a.excluded;
+  return { code, studs, active, ids, asg, mocks, cell, pctOf, counted, last };
+}
+
+const hue = p => `hsl(${Math.round((Math.max(0, Math.min(100, p)) / 100) * 120)} 65% 88%)`;
+
+export async function showClasses(root, ctx) {
+  const body = frame(root, "classes", ctx);
+  const D = await mockData(ctx, true);
+  const codes = D.groups.map(g => g.code);
+  if (!isAdm(ctx) && !codes.length) { body.innerHTML = `<div class="card empty"><p>No groups are assigned to your account yet. Ask the admin.</p></div>`; return; }
+  const signups = isAdm(ctx) && D.students.some(s => !s.group_code);
+  const card = code => {
+    const C = classScope(D, ctx, code);
+    const g = D.groups.find(x => x.code === code);
+    const scored = C.mocks.filter(x => C.active.some(s => C.counted(C.cell(s, x))));
+    const m = scored[0];
+    const avg = m ? Math.round(C.active.map(s => C.cell(s, m)).filter(C.counted).reduce((t, c, _, arr) => t + C.pctOf(c.a) / arr.length, 0)) : null;
+    const done = m ? C.active.filter(s => ["score", "skip"].includes(C.cell(s, m).kind)).length : 0;
+    const open = C.asg.filter(a => D.aState(a) === "open");
+    let missing = 0;
+    C.mocks.forEach(x => C.active.forEach(s => { if (C.cell(s, x).kind === "missing") missing++; }));
+    const paperN = D.atts.filter(a => a.paper && C.ids.has(a.user_id) && inSubj(ctx)(a)).length;
+    const todo = [
+      ...open.map(a => { const st = D.studentsOf(a).filter(s => C.ids.has(s.id)); const n = D.submitted(a.mock_id, st.map(s => s.id)).size;
+        const mk = D.mocks.find(x => x.id === a.mock_id); return `${esc(mk ? mk.title : "Mock")}: ${n} of ${st.length} done${a.deadline_at ? `, due ${fmtDate(a.deadline_at, false)}` : ""}`; }),
+      missing ? `${missing} result${missing === 1 ? "" : "s"} missing` : ""].filter(Boolean);
+    return `<a class="card class-card" href="${classUrl(ctx, code)}">
+      <div class="cc-head"><b>${esc(className(code))}</b>${g && g.label && g.label !== code ? ` <span class="muted small">${esc(g.label)}</span>` : ""}${paperN ? ' <span class="pill" title="Some results in this class were entered from paper">paper</span>' : ""}</div>
+      <div class="cc-nums"><span><b>${C.active.length}</b> students</span><span><b>${scored.length}</b> mocks with results</span>${avg != null ? `<span><b>${avg}%</b> on ${esc(m.title)} <span class="muted">(${done}/${C.active.length})</span></span>` : ""}</div>
+      ${todo.length ? `<ul class="cc-todo">${todo.slice(0, 3).map(t => `<li>${t}</li>`).join("")}</ul>` : `<div class="muted small">Nothing waiting.</div>`}</a>`;
+  };
+  body.innerHTML = `<p class="muted small">${codes.length} class${codes.length === 1 ? "" : "es"}. Open one to see every student's mock results side by side.</p>
+    <div class="class-grid">${codes.map(card).join("")}${signups ? card(NONE) : ""}</div>`;
+}
+
+export async function showClassPage(root, ctx, code, tab) {
+  code = decodeURIComponent(code || "");
+  const TABS_C = [["gradebook", "Gradebook"], ["mocks", "Mocks"], ["analytics", "Analytics"], ["students", "Students"]];
+  tab = TABS_C.some(x => x[0] === tab) ? tab : "gradebook";
+  const body = frame(root, "classes", ctx);
+  const D = await mockData(ctx, true);
+  if (code !== NONE && !D.groups.some(g => g.code === code)) { body.innerHTML = `<div class="card empty"><p>Class “${esc(code)}” not found.</p><p><a href="${P(ctx)}/classes">All classes</a></p></div>`; return; }
+  if (code === NONE && !isAdm(ctx)) { body.innerHTML = `<p>Not found.</p>`; return; }
+  const C = classScope(D, ctx, code);
+  const adm = isAdm(ctx);
+  const withScore = C.mocks.filter(m => C.studs.some(s => C.counted(C.cell(s, m))));
+  const lastM = withScore[0];
+  const lastAvg = lastM ? (() => { const cs = C.studs.map(s => C.cell(s, lastM)).filter(C.counted); return Math.round(cs.reduce((t, c) => t + C.pctOf(c.a), 0) / cs.length); })() : null;
+  let missing = 0;
+  C.mocks.forEach(m => C.active.forEach(s => { if (C.cell(s, m).kind === "missing") missing++; }));
+  const head = `<p class="crumbs"><a href="${P(ctx)}/classes">Classes</a> › ${esc(className(code))}</p>
+    <div class="tiles class-tiles">
+      <div class="tile"><b>${C.active.length}</b><span>students${C.studs.length > C.active.length ? ` (+${C.studs.length - C.active.length} disabled)` : ""}</span></div>
+      <div class="tile"><b>${withScore.length}</b><span>mocks with results</span></div>
+      <div class="tile"><b>${lastAvg != null ? lastAvg + "%" : "–"}</b><span>${lastM ? `average on ${esc(lastM.title)}` : "no results yet"}</span></div>
+      <div class="tile ${missing ? "tile-warn" : ""}"><b>${missing}</b><span>results missing</span></div>
+    </div>
+    <nav class="tabs subtabs class-tabs">${TABS_C.map(([k, l]) => `<a href="${classUrl(ctx, code, k)}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</nav>
+    <div id="classBody"></div>`;
+  body.innerHTML = head;
+  const cb = $("#classBody", body);
+  if (tab === "gradebook") return gradebook(cb, ctx, D, C);
+  if (tab === "mocks") return classMocks(cb, ctx, D, C, () => showClassPage(root, ctx, code, tab));
+  if (tab === "analytics") return classAnalytics(cb, ctx, D, C);
+  return classStudents(cb, ctx, D, C);
+}
+
+function gradebook(el, ctx, D, C) {
+  if (!C.studs.length) { el.innerHTML = `<div class="card empty"><p class="muted">No students in this class yet.</p></div>`; return; }
+  if (!C.mocks.length) { el.innerHTML = `<div class="card empty"><p class="muted">No ${esc(ctx.subjectName(ctx.subject))} mocks taken or assigned yet.</p>${isAdm(ctx) ? `<p><a class="btn" href="${classUrl(ctx, C.code, "mocks")}">Mocks for this class</a></p>` : ""}</div>`; return; }
+  const q = C.code === NONE ? "" : `?class=${encodeURIComponent(C.code)}`;
+  const colAvg = m => { const cs = C.studs.map(s => C.cell(s, m)).filter(C.counted); return cs.length ? Math.round(cs.reduce((t, c) => t + C.pctOf(c.a), 0) / cs.length) : null; };
+  const td = (s, m) => {
+    const c = C.cell(s, m);
+    if (c.kind === "score") {
+      const p = C.pctOf(c.a), a = c.a;
+      const tip = `${m.title}: ${a.score}/${a.total} (${p}%)${a.paper ? " · paper" : ""} · ${fmtDate(a.started_at, false)}${c.n > 1 ? ` · ${c.n} attempts, latest shown` : ""}${a.excluded ? " · not counted" : ""}`;
+      return `<td class="gb-c ${a.excluded ? "is-excluded" : ""}" style="background:${a.excluded ? "transparent" : hue(p)}"><a href="#/attempt/${a.id}" title="${esc(tip)}">${a.score}<small>/${a.total}</small>${a.paper ? '<i class="gb-p" aria-label="paper">P</i>' : ""}</a></td>`;
+    }
+    if (c.kind === "skip") return `<td class="gb-c gb-skip" title="Marked done without a score">done</td>`;
+    if (c.kind === "progress") return `<td class="gb-c gb-prog" title="Started, not submitted yet">…</td>`;
+    if (c.kind === "missing") return `<td class="gb-c gb-miss" title="Assigned, not done">missing</td>`;
+    if (c.kind === "due") return `<td class="gb-c gb-due" title="${esc(c.a.deadline_at ? "Due " + fmtDate(c.a.deadline_at) : "Assigned, open")}">due</td>`;
+    if (c.kind === "upcoming") return `<td class="gb-c gb-up" title="${esc("Opens " + fmtDate(c.a.opens_at))}">soon</td>`;
+    return `<td class="gb-c"></td>`;
+  };
+  const rowAvg = s => { const cs = C.mocks.map(m => C.cell(s, m)).filter(C.counted); return cs.length ? Math.round(cs.reduce((t, c) => t + C.pctOf(c.a), 0) / cs.length) : null; };
+  el.innerHTML = `<section class="card">
+    <div class="gb-legend small muted"><span><i class="sw" style="background:${hue(30)}"></i><i class="sw" style="background:${hue(60)}"></i><i class="sw" style="background:${hue(90)}"></i> score, coloured by %</span>
+      <span><i class="gb-p">P</i> paper</span><span><b class="gb-miss-t">missing</b> assigned, not done</span><span>newest mock on the left · tap a score to open the review</span></div>
+    <div class="scroll-x gb-wrap"><table class="tbl gradebook"><thead><tr><th class="gb-name">Student</th><th class="gb-avg">Avg</th>
+      ${C.mocks.map(m => { const v = colAvg(m); return `<th class="gb-h"><a href="${P(ctx)}/mock/${m.id}${q}" title="${esc(m.title)}: results for this class">${esc(m.title)}</a><div class="small muted">${v != null ? v + "%" : ""}</div></th>`; }).join("")}</tr></thead>
+    <tbody>${C.studs.map(s => { const v = rowAvg(s); return `<tr class="${s.active ? "" : "is-dim"}"><td class="gb-name"><a href="#/stats/${s.id}">${esc(s.display_name || s.username)}</a>${s.active ? "" : ' <span class="pill">disabled</span>'}</td>
+      <td class="gb-avg">${v != null ? `<b>${v}%</b>` : ""}</td>${C.mocks.map(m => td(s, m)).join("")}</tr>`; }).join("")}</tbody></table></div></section>`;
+}
+
+function classMocks(el, ctx, D, C, reload) {
+  const adm = isAdm(ctx), pre = P(ctx), real = C.code !== NONE;
+  const q = real ? `?class=${encodeURIComponent(C.code)}` : "";
+  const ids = C.active.map(s => s.id);
+  const row = m => {
+    const n = D.submitted(m.id, ids).size;
+    const cs = C.studs.map(s => C.cell(s, m)).filter(C.counted);
+    const avg = cs.length ? Math.round(cs.reduce((t, c) => t + C.pctOf(c.a), 0) / cs.length) : null;
+    const paper = cs.some(c => c.a.paper), online = cs.some(c => !c.a.paper);
+    const open = C.asg.filter(a => a.mock_id === m.id && D.aState(a) !== "finished");
+    return `<tr><td><b>${esc(m.title)}</b> ${levelMark(m)}${open.length ? ' <span class="pill pill-warn">assigned</span>' : ""}${paper ? ' <span class="pill">paper</span>' : ""}${online ? ' <span class="pill">online</span>' : ""}</td>
+      <td class="small">${fmtDate(C.last[m.id], false)}</td>
+      <td><span class="prog sm"><span style="width:${ids.length ? Math.round(100 * n / ids.length) : 0}%"></span></span> <span class="small">${n}/${ids.length}</span></td>
+      <td>${avg == null ? "" : accBar(avg)}</td>
+      <td class="actions"><a class="btn btn-sm" href="${pre}/mock/${m.id}${q}">Results</a>${adm ? ` <a class="btn btn-ghost btn-sm" href="#/admin/paper/${m.id}${q}">Enter paper results</a> <a class="btn btn-ghost btn-sm" href="#/admin/print/${m.id}">Print</a>` : ""}</td></tr>`;
+  };
+  el.innerHTML = `<div class="toolbar"><span class="grow muted small">Mocks this class has taken or been assigned, newest first.</span>
+      ${adm ? `<a class="btn" href="#/admin/scan${q}">Scan answer sheets</a>${real ? ` <button class="btn btn-primary" id="clsAssign">Assign a mock</button>` : ""}` : ""}</div>
+    <section class="card">${C.mocks.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Mock</th><th>Last activity</th><th>Done</th><th>Avg score</th><th></th></tr></thead><tbody>${C.mocks.map(row).join("")}</tbody></table></div>`
+      : `<p class="muted">Nothing yet.${adm && real ? " Assign a mock, or print one for a paper session and enter the results from its row in the library." : ""}</p>`}
+    ${adm ? `<p class="small"><a href="#/admin/mocks/library">Whole mock library →</a></p>` : ""}</section>`;
+  const b = $("#clsAssign", el);
+  if (b) b.onclick = async () => { if (await assignDialog(D, { mock_id: null, groups: [C.code] })) reload(); };
+}
+
+function classStudents(el, ctx, D, C) {
+  const tier = code => (ctx.tiers || []).find(t => t.code === code)?.label || code || "";
+  const lastOf = id => D.atts.filter(a => a.user_id === id).reduce((m, a) => (a.started_at > m ? a.started_at : m), "");
+  el.innerHTML = `<section class="card">${C.studs.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Student</th><th>Username</th><th>Plan</th><th>Mocks done</th><th>Last active</th></tr></thead><tbody>
+    ${C.studs.map(s => { const l = lastOf(s.id); const n = new Set(D.atts.filter(a => a.user_id === s.id && a.mode === "mock" && a.status === "submitted" && inSubj(ctx)(a)).map(a => a.mock_id)).size;
+      return `<tr class="${s.active ? "" : "is-dim"}"><td><a href="#/stats/${s.id}"><b>${esc(s.display_name || s.username)}</b></a>${s.active ? "" : ' <span class="pill">disabled</span>'}</td><td class="small">${esc(s.username)}</td>
+      <td class="small">${esc(tier(s.tier))}</td><td>${n || ""}</td><td class="small">${l ? fmtDate(l, false) : "never"}</td></tr>`; }).join("")}</tbody></table></div>` : `<p class="muted">No students in this class.</p>`}
+    ${isAdm(ctx) ? `<p class="small"><a href="#/admin/students">Add, move or disable students →</a></p>` : ""}</section>`;
+}
+
+async function classAnalytics(body, ctx, D, C) {
+  body.innerHTML = `<div class="loading">Loading…</div>`;
+  const { qById } = await base();
+  const sd = await api.statsDataFor(C.studs.map(s => s.id));
   const attempts = sd.attempts.filter(inSubj(ctx));
   const aIds = new Set(attempts.map(a => a.id));
   const items = sd.items.filter(i => aIds.has(i.attempt_id));
   const all = deriveItems(attempts, items, qById);
   const L = ctx.labels;
-  const students = profiles.filter(p => p.role === "student");
-  if (!isAdm(ctx) && !groups.length) { body.innerHTML = `<div class="card empty"><p>No groups are assigned to your account yet. Ask the admin.</p></div>`; return; }
-  let grp = "";
-
-  function render() {
-    const studs = students.filter(s => !grp || (grp === "__none" ? !s.group_code : s.group_code === grp));
-    const subs = [...new Set(all.map(d => d.subcategory))].sort((a, b) => {
-      const ca = all.find(d => d.subcategory === a).category, cb = all.find(d => d.subcategory === b).category;
-      return ca.localeCompare(cb) || a.localeCompare(b);
-    });
-    const rows = studs.map(s => {
-      const ds = all.filter(d => d.user_id === s.id);
-      const mocks = attempts.filter(a => a.user_id === s.id && a.mode === "mock");
-      const last = ds.length ? ds.reduce((m, d) => (d.attempt.started_at > m ? d.attempt.started_at : m), "") : null;
-      return { s, ds, sum: summarize(ds), mocks, mockAvg: mocks.length ? Math.round(mocks.reduce((x, a) => x + pct(a.score, a.total), 0) / mocks.length) : null, last,
-        bySub: Object.fromEntries([...groupBy(ds, d => d.subcategory)].map(([k, g]) => [k, summarize(g)])) };
-    }).sort((a, b) => (a.s.display_name || "").localeCompare(b.s.display_name || ""));
-    const cls = summarize(all.filter(d => studs.some(s => s.id === d.user_id)));
-
-    body.innerHTML = `
-      <div class="toolbar">
-        <select id="grp"><option value="">All groups</option>${groups.map(g => `<option ${g.code === grp ? "selected" : ""}>${esc(g.code)}</option>`).join("")}${isAdm(ctx) ? `<option value="__none" ${grp === "__none" ? "selected" : ""}>No group (sign-ups)</option>` : ""}</select>
-        <span class="muted small">${studs.length} students · ${cls.n} answers · ${fmtPct(cls.acc)} correct</span>
-        <span class="grow"></span>
-        ${isAdm(ctx) ? `<button class="btn btn-sm" id="csvSum">Download summary (CSV)</button>
-        <button class="btn btn-sm" id="csvRaw">Download all answers (CSV)</button>` : ""}
-      </div>
-      <section class="card"><h2>Students</h2>
-      <div class="scroll-x"><table class="tbl"><thead><tr><th>Student</th><th>Group</th><th>Mocks</th><th>Mock avg</th><th>Qs</th><th>Correct</th><th>Time vs target</th><th>Rushed</th><th>Stuck</th><th>W→R / R→W</th><th>Last active</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td><a href="#/stats/${r.s.id}"><b>${esc(r.s.display_name || r.s.username)}</b></a>${r.s.active ? "" : ' <span class="pill">disabled</span>'}</td>
-        <td>${esc(r.s.group_code || "")}</td><td>${r.mocks.length || ""}</td><td>${fmtPct(r.mockAvg)}</td><td>${r.sum.n || ""}</td>
-        <td>${r.sum.n ? accBar(r.sum.acc) : ""}</td><td>${r.sum.n ? ratioPill(r.sum.avgRatio) : ""}</td>
-        <td>${r.sum.n ? fmtPct(pct(r.sum.rushed, r.sum.n)) : ""}</td><td>${r.sum.n ? fmtPct(pct(r.sum.stuck, r.sum.n)) : ""}</td>
-        <td>${r.sum.wr || r.sum.rw ? `${r.sum.wr} / ${r.sum.rw}` : ""}</td><td class="small">${r.last ? fmtDate(r.last, false) : "never"}</td></tr>`).join("")}
-      </tbody></table></div></section>
-      <section class="card"><h2>Accuracy by question type</h2><p class="muted small">Cell = % correct (number of questions). Hover for average time.</p>
-      <div class="scroll-x"><table class="tbl heat"><thead><tr><th>Student</th>${subs.map(k => `<th title="${esc(L[k] || k)}">${esc(k)}</th>`).join("")}</tr></thead><tbody>
-      ${rows.filter(r => r.sum.n).map(r => `<tr><td><a href="#/stats/${r.s.id}">${esc(r.s.display_name || r.s.username)}</a></td>${subs.map(k => {
-        const x = r.bySub[k]; if (!x) return "<td></td>";
-        const hue = Math.round((x.acc / 100) * 120);
-        return `<td style="background:hsl(${hue} 65% 88%)" title="${esc(L[k] || k)}: ${x.acc}% of ${x.n}, avg ${fmtDur(x.avgMs)}${x.avgRatio != null ? ` (${x.avgRatio.toFixed(2)}× target)` : ""}">${x.acc}<small> (${x.n})</small></td>`;
-      }).join("")}</tr>`).join("")}
-      <tr class="total"><td>Class</td>${subs.map(k => { const x = summarize(all.filter(d => d.subcategory === k && studs.some(s => s.id === d.user_id))); return `<td>${x.n ? x.acc + "%" : ""}</td>`; }).join("")}</tr>
-      </tbody></table></div></section>`;
-
-    $("#grp", body).onchange = e => { grp = e.target.value; render(); };
-    if (!isAdm(ctx)) return;
-    $("#csvSum", body).onclick = () => downloadCsv("class-summary.csv", [
-      ["student", "username", "group", "mocks", "mock_avg_pct", "questions", "correct_pct", "time_vs_target", "rushed", "stuck", "wrong_to_right", "right_to_wrong"],
-      ...rows.map(r => [r.s.display_name, r.s.username, r.s.group_code, r.mocks.length, r.mockAvg, r.sum.n, r.sum.acc, r.sum.avgRatio?.toFixed(2), r.sum.rushed, r.sum.stuck, r.sum.wr, r.sum.rw])]);
-    $("#csvRaw", body).onclick = () => {
-      const pBy = Object.fromEntries(profiles.map(p => [p.id, p]));
-      downloadCsv("all-answers.csv", [
-        ["date", "student", "username", "mode", "title", "position", "question_id", "category", "subcategory", "answer", "correct_answer", "is_correct", "time_sec", "target_sec", "first_answer_sec", "visits", "changes", "flagged", "rushed", "stuck"],
-        ...all.map(d => [d.attempt.started_at, pBy[d.user_id]?.display_name, pBy[d.user_id]?.username, d.mode, d.attempt.title, d.position, d.question_id, d.category, d.subcategory,
-          d.answer, d.correct_answer, d.is_correct, (d.time_ms / 1000).toFixed(1), (d.target / 1000).toFixed(0), d.first_answer_ms != null ? (d.first_answer_ms / 1000).toFixed(1) : "",
-          d.visits, d.changes, d.flagged, d.rushed, d.stuck])]);
-    };
-  }
-  render();
+  const studs = C.studs;
+  const anyTimed = attempts.some(a => !a.paper);
+  const subs = [...new Set(all.map(d => d.subcategory))].sort((a, b) => {
+    const ca = all.find(d => d.subcategory === a).category, cb = all.find(d => d.subcategory === b).category;
+    return ca.localeCompare(cb) || a.localeCompare(b);
+  });
+  const rows = studs.map(s => {
+    const ds = all.filter(d => d.user_id === s.id);
+    const mocks = attempts.filter(a => a.user_id === s.id && a.mode === "mock");
+    const last = ds.length ? ds.reduce((m, d) => (d.attempt.started_at > m ? d.attempt.started_at : m), "") : null;
+    return { s, ds, sum: summarize(ds), mocks, mockAvg: mocks.length ? Math.round(mocks.reduce((x, a) => x + pct(a.score, a.total), 0) / mocks.length) : null, last,
+      bySub: Object.fromEntries([...groupBy(ds, d => d.subcategory)].map(([k, g]) => [k, summarize(g)])) };
+  });
+  const cls = summarize(all);
+  body.innerHTML = `
+    <div class="toolbar"><span class="muted small">${studs.length} students · ${cls.n} answers · ${fmtPct(cls.acc)} correct${anyTimed ? "" : " · paper only, so no timing"}</span>
+      <span class="grow"></span>
+      ${isAdm(ctx) ? `<button class="btn btn-sm" id="csvSum">Download summary (CSV)</button>
+      <button class="btn btn-sm" id="csvRaw">Download all answers (CSV)</button>` : ""}
+    </div>
+    <section class="card"><h2>Students</h2>
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>Student</th><th>Mocks</th><th>Mock avg</th><th>Qs</th><th>Correct</th>${anyTimed ? "<th>Time vs target</th><th>Rushed</th><th>Stuck</th><th>W→R / R→W</th>" : ""}<th>Last active</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td><a href="#/stats/${r.s.id}"><b>${esc(r.s.display_name || r.s.username)}</b></a>${r.s.active ? "" : ' <span class="pill">disabled</span>'}</td>
+      <td>${r.mocks.length || ""}</td><td>${fmtPct(r.mockAvg)}</td><td>${r.sum.n || ""}</td>
+      <td>${r.sum.n ? accBar(r.sum.acc) : ""}</td>${anyTimed ? `<td>${r.sum.n ? ratioPill(r.sum.avgRatio) : ""}</td>
+      <td>${r.sum.n ? fmtPct(pct(r.sum.rushed, r.sum.n)) : ""}</td><td>${r.sum.n ? fmtPct(pct(r.sum.stuck, r.sum.n)) : ""}</td>
+      <td>${r.sum.wr || r.sum.rw ? `${r.sum.wr} / ${r.sum.rw}` : ""}</td>` : ""}<td class="small">${r.last ? fmtDate(r.last, false) : "never"}</td></tr>`).join("")}
+    </tbody></table></div></section>
+    <section class="card"><h2>Accuracy by question type</h2><p class="muted small">Cell = % correct (number of questions). Hover for average time.</p>
+    <div class="scroll-x"><table class="tbl heat"><thead><tr><th>Student</th>${subs.map(k => `<th title="${esc(L[k] || k)}">${esc(k)}</th>`).join("")}</tr></thead><tbody>
+    ${rows.filter(r => r.sum.n).map(r => `<tr><td><a href="#/stats/${r.s.id}">${esc(r.s.display_name || r.s.username)}</a></td>${subs.map(k => {
+      const x = r.bySub[k]; if (!x) return "<td></td>";
+      return `<td style="background:${hue(x.acc)}" title="${esc(L[k] || k)}: ${x.acc}% of ${x.n}${x.avgMs ? `, avg ${fmtDur(x.avgMs)}` : ""}${x.avgRatio != null ? ` (${x.avgRatio.toFixed(2)}× target)` : ""}">${x.acc}<small> (${x.n})</small></td>`;
+    }).join("")}</tr>`).join("")}
+    <tr class="total"><td>Class</td>${subs.map(k => { const x = summarize(all.filter(d => d.subcategory === k)); return `<td>${x.n ? x.acc + "%" : ""}</td>`; }).join("")}</tr>
+    </tbody></table></div></section>`;
+  if (!isAdm(ctx)) return;
+  const tag = C.code === NONE ? "signups" : C.code;
+  $("#csvSum", body).onclick = () => downloadCsv(`class-${tag}-summary.csv`, [
+    ["student", "username", "group", "mocks", "mock_avg_pct", "questions", "correct_pct", "time_vs_target", "rushed", "stuck", "wrong_to_right", "right_to_wrong"],
+    ...rows.map(r => [r.s.display_name, r.s.username, r.s.group_code, r.mocks.length, r.mockAvg, r.sum.n, r.sum.acc, r.sum.avgRatio?.toFixed(2), r.sum.rushed, r.sum.stuck, r.sum.wr, r.sum.rw])]);
+  $("#csvRaw", body).onclick = () => {
+    const pBy = Object.fromEntries(studs.map(p => [p.id, p]));
+    downloadCsv(`class-${tag}-answers.csv`, [
+      ["date", "student", "username", "mode", "title", "position", "question_id", "category", "subcategory", "answer", "correct_answer", "is_correct", "time_sec", "target_sec", "first_answer_sec", "visits", "changes", "flagged", "rushed", "stuck"],
+      ...all.map(d => [d.attempt.started_at, pBy[d.user_id]?.display_name, pBy[d.user_id]?.username, d.mode, d.attempt.title, d.position, d.question_id, d.category, d.subcategory,
+        d.answer, d.correct_answer, d.is_correct, (d.time_ms / 1000).toFixed(1), (d.target / 1000).toFixed(0), d.first_answer_ms != null ? (d.first_answer_ms / 1000).toFixed(1) : "",
+        d.visits, d.changes, d.flagged, d.rushed, d.stuck])]);
+  };
 }
 
 export async function showMockResults(root, mockId, ctx, assignmentId) {
@@ -122,10 +275,12 @@ export async function showMockResults(root, mockId, ctx, assignmentId) {
   const mock = D.mocks.find(m => m.id === mockId);
   if (!mock) { body.innerHTML = `<p>Mock not found.</p>`; return; }
   const asg = assignmentId ? D.assigns.find(a => a.id === assignmentId) : null;
-  const scope = asg ? D.studentsOf(asg) : null;
+  const cls = asg ? "" : (ctx.query && ctx.query.get("class")) || "";
+  const clsStuds = cls ? D.students.filter(s => (cls === NONE ? !s.group_code : s.group_code === cls)) : null;
+  const scope = asg ? D.studentsOf(asg) : clsStuds;
   const inScope = a => !scope || scope.some(s => s.id === a.user_id);
-  const allAtt = (await api.allAttempts()).filter(a => a.mock_id === mockId && inScope(a));
-  const { attempts, items } = await api.statsData("*");
+  const allAtt = D.atts.filter(a => a.mock_id === mockId && inScope(a));
+  const { attempts, items } = scope ? await api.statsDataFor(scope.map(s => s.id)) : await api.statsData("*");
   const subAtt = attempts.filter(a => a.mock_id === mockId && inScope(a));
   const adm = isAdm(ctx), pre = P(ctx);
   const keys = await api.answerKeys(mock.question_ids);
@@ -142,11 +297,12 @@ export async function showMockResults(root, mockId, ctx, assignmentId) {
   const L = ctx.labels;
 
   body.innerHTML = `
-    <p class="crumbs"><a href="${back}">Mocks</a> › ${esc(mock.title)}${asg ? " › assignment" : ""}</p>
+    <p class="crumbs">${cls ? `<a href="${pre}/classes">Classes</a> › <a href="${classUrl(ctx, cls)}">${esc(className(cls))}</a>` : `<a href="${back}">Mocks</a>`} › ${esc(mock.title)}${asg ? " › assignment" : ""}</p>
     <div class="toolbar"><h2 class="grow">${esc(mock.title)} <span class="muted small">${mock.question_ids.length} Qs · ${fmtDur(mock.time_limit_sec * 1000, { sec: false })}</span></h2>
+      ${asg ? "" : `<select id="resCls" aria-label="Class"><option value="">All classes</option>${D.groups.map(g => `<option ${g.code === cls ? "selected" : ""}>${esc(g.code)}</option>`).join("")}${adm ? `<option value="${NONE}" ${cls === NONE ? "selected" : ""}>No group (sign-ups)</option>` : ""}</select>`}
       ${asg ? (asg.released_at ? "" : adm ? `<button class="btn btn-sm" id="releaseA">Release answers to these students</button>` : `<span class="pill">answers not released to students yet</span>`)
         : mock.show_review ? "" : adm ? `<button class="btn btn-sm" id="release">Release answers to students</button>` : `<span class="pill">answers not released to students yet</span>`}
-      ${adm ? `<a class="btn btn-sm" href="#/admin/paper/${mockId}${asg ? "/" + asg.id : ""}">Enter paper results</a>` : ""}</div>
+      ${adm ? `<a class="btn btn-sm" href="#/admin/paper/${mockId}${asg ? "/" + asg.id : cls && cls !== NONE ? "?class=" + encodeURIComponent(cls) : ""}">Enter paper results</a>` : ""}</div>
     ${asg ? `<section class="card asg-head"><div><b>Assignment for</b> ${D.who(asg)}</div>
       <div class="small muted">${D.aState(asg) === "upcoming" ? `opens ${fmtDate(asg.opens_at)}` : `opened ${fmtDate(asg.opens_at)}`}${asg.deadline_at ? ` · deadline ${fmtDate(asg.deadline_at)}` : " · no deadline"}${asg.closed_at ? ` · closed ${fmtDate(asg.closed_at)}` : ""} · ${asg.released_at ? "answers shown to students" : asg.release_mode === "manual" ? "you release the answers" : "answers shown automatically when it closes"}</div>
       ${missing.length ? `<div class="small" style="margin-top:6px"><b>Not done yet (${missing.length}):</b> ${missing.map(s => esc(s.display_name)).join(", ")}</div>` : scope.length ? `<div class="small c-good" style="margin-top:6px">Everyone has submitted.</div>` : ""}</section>` : ""}
@@ -180,6 +336,8 @@ export async function showMockResults(root, mockId, ctx, assignmentId) {
           <td class="dist">${lettersFor(q).map(Lt => `<span class="${Lt === keys[qid] ? "key" : ""}">${Lt}:${x.dist[Lt]}</span>`).join(" ")} <span class="muted">–:${x.dist.blank}</span></td><td>${btn}</td></tr>`; }).join("")}
       </tbody></table></section>` : ""}`;
 
+  const rc = $("#resCls", body);
+  if (rc) rc.onchange = e => ctx.go(`${pre}/mock/${mockId}${e.target.value ? "?class=" + encodeURIComponent(e.target.value) : ""}`);
   body.onclick = async e => {
     if (!adm) { const p = e.target.closest("[data-prev]"); if (p) { e.preventDefault(); previewQuestion(p.dataset.prev); } return; }
     const vb = e.target.closest("[data-void]");
@@ -869,10 +1027,11 @@ export async function showPaper(root, ctx, mockId, assignmentId) {
   const paperAtts = D.atts.filter(a => a.mock_id === m.id && a.paper);
   const paperItems = paperAtts.length ? await api.itemsFor(paperAtts.map(a => a.id)) : [];
   const allowed = q => (q.n_options === 4 ? "ABCD" : "ABCDE");
-  let grp = asg ? "" : sessionStorage.getItem("nuet-mocks-grp") ?? D.groups[0]?.code ?? "";
+  const qCls = (ctx.query && ctx.query.get("class")) || "";
+  let grp = asg ? "" : qCls && D.groups.some(g => g.code === qCls) ? qCls : sessionStorage.getItem("nuet-mocks-grp") ?? D.groups[0]?.code ?? "";
   let showKey = sessionStorage.getItem("nuet-paper-key") !== "0";
   let date = new Date().toISOString().slice(0, 10);
-  const back = asg ? `#/admin/mock/${m.id}/${asg.id}` : `#/admin/mock/${m.id}`;
+  const back = asg ? `#/admin/mock/${m.id}/${asg.id}` : `#/admin/mock/${m.id}${grp ? "?class=" + encodeURIComponent(grp) : ""}`;
 
   const scopeStudents = () => (asg ? D.studentsOf(asg) : D.students.filter(s => s.active && (!grp || s.group_code === grp)))
     .sort((a, b) => (a.display_name || "").localeCompare(b.display_name || ""));
@@ -902,7 +1061,7 @@ export async function showPaper(root, ctx, mockId, assignmentId) {
   function render() {
     const studs = scopeStudents();
     body.innerHTML = `
-      <p class="crumbs"><a href="${P(ctx)}/mocks/${asg ? "assignments" : m.series_id ? "library" : "custom"}">Mocks</a> › <a href="${back}">${esc(m.title)}</a> › paper results</p>
+      <p class="crumbs">${qCls && !asg ? `<a href="#/admin/classes">Classes</a> › <a href="${classUrl(ctx, qCls)}">${esc(qCls)}</a>` : `<a href="${P(ctx)}/mocks/${asg ? "assignments" : m.series_id ? "library" : "custom"}">Mocks</a>`} › <a href="${back}">${esc(m.title)}</a> › paper results</p>
       <div class="toolbar"><h2 class="grow">Paper results: ${esc(m.title)} <span class="muted small">${n} questions</span></h2>
         ${asg ? `<span class="small">Assignment for ${D.who(asg)}</span>` : `<select id="pgGrp"><option value="">All students</option>${D.groups.map(g => `<option ${g.code === grp ? "selected" : ""}>${esc(g.code)}</option>`).join("")}</select>`}
         <label class="small inline-form">Date of the paper mock <input type="date" id="pgDate" value="${date}"></label>
@@ -913,7 +1072,7 @@ export async function showPaper(root, ctx, mockId, assignmentId) {
         ${showKey ? `<tr class="pg-keyrow"><td class="small muted">key</td>${qs.map(q => `<td>${esc(keys[q.id] || "?")}</td>`).join("")}<td></td><td></td></tr>` : ""}</thead>
         <tbody>${studs.map(rowHtml).join("") || `<tr><td colspan="${n + 3}" class="muted">No students here.</td></tr>`}</tbody></table></div>
         <div class="toolbar pg-foot"><button class="btn btn-primary" id="pgSaveAll" disabled>Save changed rows</button>
-          <button class="btn" id="pgDoneRest">Mark everyone without a result as done</button><a class="btn btn-ghost" href="#/admin/scan">Scan answer sheets</a> <a class="btn btn-ghost" href="#/admin/print/${m.id}">Print</a><span class="grow"></span><span class="muted small" id="pgInfo"></span></div>
+          <button class="btn" id="pgDoneRest">Mark everyone without a result as done</button><a class="btn btn-ghost" href="#/admin/scan${grp ? "?class=" + encodeURIComponent(grp) : ""}">Scan answer sheets</a> <a class="btn btn-ghost" href="#/admin/print/${m.id}">Print</a><span class="grow"></span><span class="muted small" id="pgInfo"></span></div>
       </section>`;
     $$("tbody tr[data-saved]", body).forEach(refresh);
     updateInfo();

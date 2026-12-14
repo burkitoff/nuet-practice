@@ -6,7 +6,7 @@ import { showAuth, showLogin, showNewPassword, authText } from "./auth.js";
 import { runAttempt } from "./runner.js";
 import { showAttempt } from "./results.js";
 import { showStats } from "./stats.js";
-import { showClass, showStudents, showMocks, showMockEdit, showMockResults, showQuestions, showCleanup, showAccess, showPaper, clearAdminCache } from "./admin.js";
+import { showClasses, showClassPage, showStudents, showMocks, showMockEdit, showMockResults, showQuestions, showCleanup, showAccess, showPaper, clearAdminCache } from "./admin.js";
 import { showPrint, showScan } from "./paper.js";
 import { showMocksPage, myTier, upgradeUrl } from "./library.js";
 
@@ -23,7 +23,7 @@ function setSubject(k) {
   if (!SUBJECTS.some(x => x[0] === k) || k === ctx.subject) return;
   ctx.subject = k;
   try { localStorage.setItem("nuetoqy-subject", k); } catch (_) {}
-  const [p0, p1] = (location.hash.replace(/^#\/?/, "") || "").split("/");
+  const [p0, p1] = (location.hash.replace(/^#\/?/, "").split("?")[0] || "").split("/");
   const staff = p0 === "admin" || p0 === "teach";
   if (p0 === "attempt") go("#/");
   else if (staff && ["mock", "mock-edit", "paper"].includes(p1)) go(`#/${p0}/mocks`);
@@ -41,16 +41,30 @@ function shell(active) {
       ${teacher ? "" : `<a href="#/mocks" class="${active === "mocks" ? "on" : ""}">Mocks</a>`}
       <a href="#/practice" class="${active === "practice" ? "on" : ""}">Practice</a>
       <a href="#/stats" class="${active === "stats" ? "on" : ""}">My stats</a>
-      ${admin ? `<a href="#/admin/class" class="${active === "admin" ? "on" : ""}">Admin</a>` : ""}
+      ${admin ? `<a href="#/admin/classes" class="${active === "admin" ? "on" : ""}">Admin</a>` : ""}
       ${teacher ? `<a href="#/teach" class="${active === "admin" ? "on" : ""}">My groups</a>` : ""}
     </nav>
     <div class="who">${ctx.me.role === "student" ? planChip() : ""}<a href="#/account" title="Account">${esc(ctx.me.display_name || ctx.me.username)}</a>
       <button class="btn btn-ghost btn-sm" id="logout">Log out</button></div>
   </header>
-  <main id="view"></main>`;
+  <main id="view"></main>
+  <nav class="tabbar" aria-label="Main">${tabbar(active, admin, teacher)}</nav>`;
   app.querySelectorAll("[data-subject]").forEach(b => (b.onclick = () => setSubject(b.dataset.subject)));
   $("#logout").onclick = async () => { await current?.destroy?.(); current = null; await api.signOut(); ctx.me = null; clearAdminCache(); location.hash = "#/"; boot(); };
   return $("#view");
+}
+
+const ICONS = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  mocks: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  practice: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/>',
+  stats: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  admin: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5a3 3 0 0 1 0 6M18 14c2 .7 3 2.8 3 6"/>',
+};
+function tabbar(active, admin, teacher) {
+  const item = (href, key, label) => `<a href="${href}" class="${active === key ? "on" : ""}"${active === key ? ' aria-current="page"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[key]}</svg>${label}</a>`;
+  return [item("#/", "home", "Home"), teacher ? "" : item("#/mocks", "mocks", "Mocks"), item("#/practice", "practice", "Practice"), item("#/stats", "stats", "Stats"),
+    admin ? item("#/admin/classes", "admin", "Admin") : teacher ? item("#/teach", "admin", "Groups") : ""].join("");
 }
 
 function planChip() {
@@ -72,7 +86,9 @@ async function route() {
   shownHash = location.hash;
   if (current?.destroy) { try { await current.destroy(); } catch (_) {} }
   current = null;
-  const parts = (location.hash.replace(/^#\/?/, "") || "").split("/");
+  const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
+  ctx.query = new URLSearchParams(qs || "");
+  const parts = (path || "").split("/");
   const [p0, p1, p2, p3] = parts;
   const admin = ctx.me.role === "admin", teacher = ctx.me.role === "teacher";
   try {
@@ -90,19 +106,21 @@ async function route() {
     else if (p0 === "stats") await showStats(view, p1 && (admin || teacher) ? p1 : ctx.me.id, ctx);
     else if (p0 === "account") showAccount(view, ctx);
     else if (p0 === "admin" && admin) {
-      if (!p1 || p1 === "class") await showClass(view, ctx);
+      if (!p1 || p1 === "classes" || (p1 === "class" && !p2)) await showClasses(view, ctx);
+      else if (p1 === "class") await showClassPage(view, ctx, p2, p3);
       else if (p1 === "students") await showStudents(view, ctx);
       else if (p1 === "mocks") await showMocks(view, ctx, p2);
       else if (p1 === "mock" && p2) await showMockResults(view, p2, ctx, p3);
       else if (p1 === "mock-edit" && p2) await showMockEdit(view, p2, ctx);
-      else if (p1 === "access") await showAccess(view, ctx);
+      else if (p1 === "access" || p1 === "settings") await showAccess(view, ctx);
       else if (p1 === "paper" && p2) await showPaper(view, ctx, p2, p3);
       else if (p1 === "print" && p2) await showPrint(view, ctx, p2);
       else if (p1 === "scan") await showScan(view, ctx);
       else if (p1 === "questions") await showQuestions(view, ctx);
       else if (p1 === "cleanup") await showCleanup(view, ctx);
     } else if (p0 === "teach" && teacher) {
-      if (!p1 || p1 === "class") await showClass(view, ctx);
+      if (!p1 || p1 === "classes" || (p1 === "class" && !p2)) await showClasses(view, ctx);
+      else if (p1 === "class") await showClassPage(view, ctx, p2, p3);
       else if (p1 === "mocks") await showMocks(view, ctx, p2);
       else if (p1 === "mock" && p2) await showMockResults(view, p2, ctx, p3);
       else view.innerHTML = `<div class="page"><h1>Not found</h1><p><a href="#/teach">Back</a></p></div>`;
