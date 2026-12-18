@@ -47,7 +47,12 @@ export async function showStats(root, userId, ctx) {
     const hasSkills = ds.some(d => d.skills.length);
     const th = byThirds(ds);
 
-    $("#statsBody", root).innerHTML = !ds.length ? `<div class="card empty"><p>No finished ${subj === "math" ? "Math " : ""}questions yet${mode !== "all" || days ? " for this filter" : ""}.</p><p><a class="btn btn-primary" href="#/practice">Start practising</a></p></div>` : `
+    const tKey = `nuetoqy-target-${userId}-${subj}`;
+    let target = null;
+    try { target = +localStorage.getItem(tKey) || null; } catch (_) {}
+    const over = overview(trend, ds, L, own ? target : null, own);
+    $("#statsBody", root).innerHTML = !ds.length ? `<div class="card empty"><p>No finished ${subj === "math" ? "Math " : ""}questions yet${mode !== "all" || days ? " for this filter" : ""}.</p><p><a class="btn btn-primary" href="#/practice">Start practising</a></p></div>` : `${over}
+      <h2 class="st-h">Details</h2>
       <div class="tiles">
         <div class="tile"><b>${s.n}</b><span>questions done</span></div>
         <div class="tile"><b>${fmtPct(s.acc)}</b><span>correct</span></div>
@@ -84,7 +89,88 @@ export async function showStats(root, userId, ctx) {
         <select id="fDays" aria-label="Period"><option value="0">All time</option><option value="30">Last 30 days</option><option value="7">Last 7 days</option></select>
       </div></div>
     <div id="statsBody"></div></div>`;
+  root.addEventListener("submit", e => {
+    if (e.target.id !== "tgtForm") return;
+    e.preventDefault();
+    const v = Math.round(+e.target.t.value);
+    try { if (v >= 1 && v <= 100) localStorage.setItem(`nuetoqy-target-${userId}-${subj}`, String(v)); else localStorage.removeItem(`nuetoqy-target-${userId}-${subj}`); } catch (_) {}
+    render();
+  });
   $("#fMode", root).onchange = e => { mode = e.target.value; render(); };
   $("#fDays", root).onchange = e => { days = +e.target.value; render(); };
   render();
+}
+
+const shortT = t => { const m = String(t || "").match(/^(.*?)(\d+)\s*(?:\(.*\))?\s*$/); return m ? (/run/i.test(m[1]) ? "Run " : /mini/i.test(m[1]) ? "Mini " : "Mock ") + m[2] : ""; };
+
+function flight(trend, target) {
+  const pts = trend.filter(t => t.scorePct != null).slice(-12);
+  if (!pts.length) return "";
+  const W = 440, H = 180, padL = 16, padR = 34, padT = 18, padB = 26;
+  const vals = pts.map(t => t.scorePct).concat(target ? [target] : []);
+  const lo = Math.max(0, Math.floor((Math.min(...vals) - 8) / 10) * 10), hi = Math.min(100, Math.ceil((Math.max(...vals) + 6) / 10) * 10);
+  const x = i => pts.length === 1 ? W / 2 : padL + (i / (pts.length - 1)) * (W - padL - padR);
+  const y = v => padT + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - padT - padB);
+  let g = "";
+  if (target) {
+    g += `<line x1="0" x2="${W}" y1="${y(target)}" y2="${y(target)}" stroke="var(--signal)" stroke-width="2" stroke-dasharray="5 5"/>`;
+    g += `<circle cx="${W - 14}" cy="${y(target)}" r="9" fill="var(--surface)" stroke="var(--signal)" stroke-width="2"/><circle cx="${W - 14}" cy="${y(target)}" r="3" fill="var(--signal)"/>`;
+  }
+  g += `<polyline points="${pts.map((t, i) => `${x(i)},${y(t.scorePct)}`).join(" ")}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const L = pts.length - 1, lx = x(L), ly = y(pts[L].scorePct);
+  if (L > 0) {
+    const a = Math.atan2(ly - y(pts[L - 1].scorePct), lx - x(L - 1)), k = 10;
+    const p1 = [lx - k * Math.cos(a - .5), ly - k * Math.sin(a - .5)], p2 = [lx - k * Math.cos(a + .5), ly - k * Math.sin(a + .5)];
+    g += `<polyline points="${p1.join(",")} ${lx},${ly} ${p2.join(",")}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+    if (target && pts[L].scorePct < target) g += `<line x1="${lx}" y1="${ly}" x2="${W - 14}" y2="${y(target)}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="2 5" opacity=".5"/>`;
+  }
+  pts.forEach((t, i) => {
+    g += `<circle cx="${x(i)}" cy="${y(t.scorePct)}" r="4" fill="var(--surface)" stroke="var(--ink)" stroke-width="2"><title>${esc(t.attempt.title)}: ${t.scorePct}%</title></circle>`;
+    if (i === 0 || i === L) g += `<text x="${x(i)}" y="${Math.min(H - 6, y(t.scorePct) + 20)}" text-anchor="${i === 0 && L > 0 ? "start" : "middle"}" class="ax">${esc(shortT(t.attempt.title))} ${t.scorePct}%</text>`;
+  });
+  return `<svg class="fl-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mock scores from ${pts[0].scorePct}% to ${pts[L].scorePct}%${target ? `, target ${target}%` : ""}">${g}</svg>`;
+}
+
+function aim(ds, L) {
+  const rows = [...groupBy(ds, d => d.subcategory)].map(([k, g]) => ({ k, ...summarize(g) })).filter(r => r.n >= 3 && r.k && r.k !== "?")
+    .sort((a, b) => b.n - a.n).slice(0, 6).sort((a, b) => b.acc - a.acc);
+  if (rows.length < 2) return "";
+  const R = 72, C = 78;
+  let g = `<circle cx="${C}" cy="${C}" r="${R}" fill="var(--bg)" stroke="var(--line)"/>` + [54, 36].map(r => `<circle cx="${C}" cy="${C}" r="${r}" fill="none" stroke="var(--line)"/>`).join("") + `<circle cx="${C}" cy="${C}" r="18" fill="var(--accent-2)" stroke="var(--line)"/>`;
+  rows.forEach((r, i) => {
+    const d = (1 - (r.acc ?? 0) / 100) * (R - 8) + 4, t = (-90 + i * (360 / rows.length) + 25) * Math.PI / 180;
+    const cx = C + d * Math.cos(t), cy = C + d * Math.sin(t), col = (r.acc ?? 0) < 50 ? "var(--wrong)" : "var(--ink)";
+    g += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="9" fill="${col}"><title>${esc(L[r.k] || r.k)}: ${r.acc}%</title></circle><text x="${cx.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="middle" class="aim-i">${i + 1}</text>`;
+  });
+  return `<section class="card st-aim"><svg viewBox="0 0 156 156" class="aim-svg" role="img" aria-label="Accuracy by question type; closer to the centre is better">${g}</svg>
+    <div class="aim-list"><span class="st-cap">Aim by question type</span>${rows.map((r, i) => `<span class="aim-row"><b>${i + 1}</b><span class="aim-n">${esc(L[r.k] || r.k)}</span><b class="${(r.acc ?? 0) < 50 ? "c-bad" : ""}">${r.acc}%</b></span>`).join("")}
+    <span class="muted small">Closer to the centre = more accurate.</span></div></section>`;
+}
+
+function overview(trend, ds, L, target, own) {
+  const ts = trend.filter(t => t.scorePct != null);
+  const first = ts[0], last = ts[ts.length - 1];
+  let head = "", sub = "";
+  if (last) {
+    const gain = last.scorePct - first.scorePct, sgn = v => (v > 0 ? "+" : "") + v;
+    if (target && last.scorePct >= target) { head = `${last.scorePct}%`; sub = `target ${target}% reached`; }
+    else if (target && ts.length > 1 && (last.scorePct - first.scorePct) / Math.max(1, target - first.scorePct) >= .5) { head = `${target - last.scorePct}`; sub = `points to go · ${sgn(gain)} since ${esc(shortT(first.attempt.title) || "first mock")}`; }
+    else if (ts.length > 1) { head = sgn(gain); sub = `since ${esc(shortT(first.attempt.title) || "your first mock")}${target ? ` · ${target - last.scorePct} to go` : ""}`; }
+    else { head = `${last.scorePct}%`; sub = "your first mock"; }
+  }
+  const timed = ts.filter(t => t.usedMs && t.attempt.total);
+  const pace = timed.length ? timed[timed.length - 1].usedMs / timed[timed.length - 1].attempt.total : null;
+  const pace0 = timed.length > 1 ? timed[0].usedMs / timed[0].attempt.total : null;
+  const dp = pace0 != null ? Math.round((pace0 - pace) / 1000) : null;
+  const flightCard = last ? `<section class="card st-flight">
+      <div class="card-head"><span class="st-cap">Flight to target</span>${target ? `<span class="muted small">target ${target}%</span>` : ""}</div>
+      <div class="st-head"><b>${head}</b><span>${sub}</span></div>
+      ${flight(trend, target)}
+      ${own ? `<form id="tgtForm" class="tgt-form"><label class="small">${target ? "Change target" : "Set your target score"} <input name="t" type="number" min="1" max="100" value="${target || ""}" placeholder="e.g. 75" inputmode="numeric">%</label><button class="btn btn-sm">Save</button></form>` : ""}
+    </section>` : "";
+  const paceCard = pace ? `<section class="card st-pace"><div><span class="st-cap">Pace in your last mock</span><b>${fmtDur(pace)} per question</b></div>
+      ${dp ? `<span class="${dp > 0 ? "c-good" : "c-bad"}"><b>${Math.abs(dp)} s ${dp > 0 ? "faster" : "slower"}</b> than ${esc(shortT(timed[0].attempt.title) || "your first mock")}</span>` : ""}</section>` : "";
+  const a = aim(ds, L);
+  if (!flightCard && !a && !paceCard) return "";
+  return `<div class="st-over">${flightCard}<div class="st-side">${a}${paceCard}</div></div>`;
 }

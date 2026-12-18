@@ -65,15 +65,15 @@ const LOCK = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
 function tile(r, lib) {
   const m = r.mock, last = lib.lastAttempt(m.id), open = lib.openAttempt(m.id);
   const label = m.title + levelTitle(m);
-  const n = `<span class="lt-n">${r.seq ?? "•"}</span>${levelMark(m)}`;
-  if (r.state === "in_progress" && open) return `<a class="lt lt-go" href="#/run/${open.id}" title="${esc(label)}">${n}<span class="lt-s">Continue</span></a>`;
-  if (r.state === "available") return `<button class="lt lt-go${r.assignment_id && !r.closed_at ? " lt-asg" : ""}" data-start="${m.id}" title="${esc(label)}${r.assignment_id && !r.closed_at ? " — assigned to you" : ""}">${n}<span class="lt-s">${last ? "Retake" : "Start"}</span></button>`;
-  if (r.state === "done" && last) return `<a class="lt lt-done" href="#/attempt/${last.id}" title="${esc(label)}">${n}<span class="lt-s">${last.score ?? 0}/${last.total}</span></a>`;
-  if (r.state === "done") return `<span class="lt lt-done" title="${esc(label)}${r.skipped ? " — done on paper" : ""}">${n}<span class="lt-s">${r.skipped ? "paper" : "done"}</span></span>`;
-  if (r.state === "upcoming") return `<span class="lt lt-wait" title="${esc(label)}">${n}<span class="lt-s">${esc(fmtDate(r.opens_at, false))}</span></span>`;
-  if (r.state === "missed") return `<span class="lt lt-lock" title="${esc(label)} — the deadline passed">${n}<span class="lt-s">missed</span></span>`;
-  if (r.state === "locked_tier") return `<button class="lt lt-plan" data-upgrade title="${esc(label)} — not in your plan">${n}<span class="lt-s">${LOCK}</span></button>`;
-  return `<span class="lt lt-lock" title="${esc(label)} — finish the previous one first">${n}<span class="lt-s">${LOCK}</span></span>`;
+  const n = `<span class="lt-n" aria-hidden="true">${r.seq ?? "•"}</span><span class="lt-t">${esc(m.title)}</span>${levelMark(m)}`;
+  if (r.state === "in_progress" && open) return `<a id="mk-${m.id}" class="lt lt-go" href="#/run/${open.id}" title="${esc(label)}">${n}<span class="lt-s">Continue</span></a>`;
+  if (r.state === "available") return `<button id="mk-${m.id}" class="lt lt-go${r.assignment_id && !r.closed_at ? " lt-asg" : ""}" data-start="${m.id}" title="${esc(label)}${r.assignment_id && !r.closed_at ? " — assigned to you" : ""}">${n}<span class="lt-s">${last ? "Retake" : "Start"}</span></button>`;
+  if (r.state === "done" && last) return `<a id="mk-${m.id}" class="lt lt-done" href="#/attempt/${last.id}" title="${esc(label)}">${n}<span class="lt-s">${last.score ?? 0}/${last.total}</span></a>`;
+  if (r.state === "done") return `<span id="mk-${m.id}" class="lt lt-done" title="${esc(label)}${r.skipped ? " — done on paper" : ""}">${n}<span class="lt-s">${r.skipped ? "paper" : "done"}</span></span>`;
+  if (r.state === "upcoming") return `<span id="mk-${m.id}" class="lt lt-wait" title="${esc(label)}">${n}<span class="lt-s">${esc(fmtDate(r.opens_at, false))}</span></span>`;
+  if (r.state === "missed") return `<span id="mk-${m.id}" class="lt lt-lock" title="${esc(label)} — the deadline passed">${n}<span class="lt-s">missed</span></span>`;
+  if (r.state === "locked_tier") return `<button id="mk-${m.id}" class="lt lt-plan" data-upgrade title="${esc(label)} — not in your plan">${n}<span class="lt-s">${LOCK}</span></button>`;
+  return `<span id="mk-${m.id}" class="lt lt-lock" title="${esc(label)} — finish the previous one first">${n}<span class="lt-s">${LOCK}</span></span>`;
 }
 
 export function assignedRows(lib) {
@@ -81,8 +81,8 @@ export function assignedRows(lib) {
     .sort((a, b) => (a.deadline_at || "9").localeCompare(b.deadline_at || "9"));
 }
 
-function assignedCard(lib) {
-  const rows = assignedRows(lib);
+function assignedCard(lib, skipId) {
+  const rows = assignedRows(lib).filter(r => r.mock.id !== skipId);
   if (!rows.length) return "";
   return `<section class="card assigned"><h2>Assigned to you</h2>${rows.map(r => {
     const open = lib.openAttempt(r.mock.id);
@@ -124,17 +124,49 @@ export function planBanner(lib, ctx) {
     <button class="btn btn-primary" data-upgrade>Get full access</button></section>`;
 }
 
+
+const RAIL = { in_progress: "go", available: "go", done: "done", upcoming: "wait", missed: "lock", locked_tier: "plan" };
+function rail(rs, nextId) {
+  if (rs.length < 2) return "";
+  return `<div class="rail" role="group" aria-label="Jump to a mock">${rs.map(r => {
+    const st = RAIL[r.state] || "lock";
+    return `<button type="button" class="rail-n rail-${st}${r.mock.id === nextId ? " rail-next" : ""}" data-jump="${r.mock.id}" aria-label="${esc(r.mock.title)}: ${esc(r.state.replace("_", " "))}">${r.seq ?? "•"}</button>`;
+  }).join("")}</div>`;
+}
+
+export function nextUp(lib, ctx) {
+  const open = lib.rows.find(r => r.state === "in_progress" && lib.openAttempt(r.mock.id));
+  const asg = assignedRows(lib).find(r => r.state === "available");
+  const rec = recommendMock(lib, ctx.me.skill_level);
+  return open || asg || (rec && rec.r) || null;
+}
+
+function heroCard(r, lib) {
+  if (!r) return "";
+  const m = r.mock, open = r.state === "in_progress" ? lib.openAttempt(m.id) : null;
+  const why = open ? "Unfinished" : r.assignment_id && !r.closed_at ? "Set by your teacher" : "Next up";
+  return `<section class="mk-hero">
+    <span class="mk-big" aria-hidden="true">${r.seq ?? ""}</span>
+    <div class="mk-txt"><span class="mk-cap">${why}</span><b>${esc(m.title)}</b> ${levelMark(m)}
+      <span class="mk-meta">${m.question_ids.length} questions · ${fmtDur(r.time_limit_sec * 1000, { sec: false })}${dueLine(r) ? " · " + esc(dueLine(r)) : ""}</span></div>
+    ${open ? `<a class="btn mk-go" href="#/run/${open.id}">Continue</a>` : `<button class="btn mk-go" data-start="${m.id}">Start</button>`}
+  </section>`;
+}
+
 export async function showMocksPage(root, ctx) {
   root.innerHTML = `<div class="loading">Loading…</div>`;
   const lib = await loadLibrary(ctx.subject);
   const other = lib.rows.filter(r => !r.series_id && !(r.assignment_id && !r.closed_at && ["available", "in_progress", "upcoming"].includes(r.state)));
+  const nxt = ctx.me.role === "student" || ctx.me.role === "admin" ? nextUp(lib, ctx) : null;
   root.innerHTML = `<div class="page">
     <div class="page-head"><h1>${lib.subject === "math" ? "Math mocks" : "Mocks"} <span class="pill subj-pill">${esc(ctx.subjectName(lib.subject))}</span></h1></div>
     ${ctx.me.role === "student" && lib.rows.length ? planBanner(lib, ctx) : ""}
-    ${assignedCard(lib)}${otherSubjectNote(lib, ctx)}
+    ${heroCard(nxt, lib)}
+    ${assignedCard(lib, nxt && nxt.mock.id)}${otherSubjectNote(lib, ctx)}
     ${seriesProgress(lib).map(({ s, rs, done, inPlan }) => `<section class="card lib-series">
       <div class="card-head"><h2>${esc(s.title)}</h2><span class="muted small">${done} of ${inPlan} done${inPlan < rs.length ? ` · ${rs.length - inPlan} more with full access` : ""}</span></div>
       ${s.description ? `<p class="muted small">${esc(s.description)}</p>` : ""}
+      ${rail(rs, nxt && nxt.mock.id)}
       <div class="lib-grid">${rs.map(r => tile(r, lib)).join("")}</div></section>`).join("")}
     ${other.length ? `<section class="card"><h2>Other mocks</h2>${other.map(r => {
       const last = lib.lastAttempt(r.mock.id), open = lib.openAttempt(r.mock.id);
@@ -146,6 +178,12 @@ export async function showMocksPage(root, ctx) {
   root.onclick = e => {
     const sw = e.target.closest("[data-switch]");
     if (sw) return ctx.setSubject(sw.dataset.switch);
+    const j = e.target.closest("[data-jump]");
+    if (j) {
+      const t = document.getElementById("mk-" + j.dataset.jump);
+      if (t) { t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" }); t.classList.remove("lt-flash"); void t.offsetWidth; t.classList.add("lt-flash"); }
+      return;
+    }
     const b = e.target.closest("[data-start]");
     if (b) startMockFlow(lib.rows.find(r => r.mock.id === b.dataset.start), ctx);
     if (e.target.closest("[data-upgrade]")) upgradeDialog(ctx);

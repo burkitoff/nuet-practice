@@ -94,19 +94,18 @@ export async function showClasses(root, ctx) {
     const scored = C.mocks.filter(x => C.active.some(s => C.counted(C.cell(s, x))));
     const m = scored[0];
     const avg = m ? Math.round(C.active.map(s => C.cell(s, m)).filter(C.counted).reduce((t, c, _, arr) => t + C.pctOf(c.a) / arr.length, 0)) : null;
-    const done = m ? C.active.filter(s => ["score", "skip"].includes(C.cell(s, m).kind)).length : 0;
     const open = C.asg.filter(a => D.aState(a) === "open");
     let missing = 0;
     C.mocks.forEach(x => C.active.forEach(s => { if (C.cell(s, x).kind === "missing") missing++; }));
-    const paperN = D.atts.filter(a => a.paper && C.ids.has(a.user_id) && inSubj(ctx)(a)).length;
     const todo = [
       ...open.map(a => { const st = D.studentsOf(a).filter(s => C.ids.has(s.id)); const n = D.submitted(a.mock_id, st.map(s => s.id)).size;
         const mk = D.mocks.find(x => x.id === a.mock_id); return `${esc(mk ? mk.title : "Mock")}: ${n} of ${st.length} done${a.deadline_at ? `, due ${fmtDate(a.deadline_at, false)}` : ""}`; }),
       missing ? `${missing} result${missing === 1 ? "" : "s"} missing` : ""].filter(Boolean);
+    const flag = todo[0] || "";
     return `<a class="card class-card" href="${classUrl(ctx, code)}">
-      <div class="cc-head"><b>${esc(className(code))}</b>${g && g.label && g.label !== code ? ` <span class="muted small">${esc(g.label)}</span>` : ""}${paperN ? ' <span class="pill" title="Some results in this class were entered from paper">paper</span>' : ""}</div>
-      <div class="cc-nums"><span><b>${C.active.length}</b> students</span><span><b>${scored.length}</b> mocks with results</span>${avg != null ? `<span><b>${avg}%</b> on ${esc(m.title)} <span class="muted">(${done}/${C.active.length})</span></span>` : ""}</div>
-      ${todo.length ? `<ul class="cc-todo">${todo.slice(0, 3).map(t => `<li>${t}</li>`).join("")}</ul>` : `<div class="muted small">Nothing waiting.</div>`}</a>`;
+      <div class="cc-head"><b>${esc(className(code))}</b>${g && g.label && g.label !== code ? ` <span class="muted small">${esc(g.label)}</span>` : ""}${flag ? `<span class="cc-flag" title="${esc(todo.join("; ").replace(/<[^>]+>/g, ""))}">${todo.length > 1 ? `${todo.length} to check` : "1 to check"}</span>` : ""}</div>
+      <div class="cc-nums"><span><b>${C.active.length}</b> students</span>${avg != null ? `<span><b>${avg}%</b> ${esc(m.title)}</span>` : `<span class="muted">no results yet</span>`}</div>
+      <div class="cc-todo1 small">${flag || '<span class="muted">Nothing waiting.</span>'}</div></a>`;
   };
   body.innerHTML = `<p class="muted small">${codes.length} class${codes.length === 1 ? "" : "es"}. Open one to see every student's mock results side by side.</p>
     <div class="class-grid">${codes.map(card).join("")}${signups ? card(NONE) : ""}</div>`;

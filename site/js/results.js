@@ -1,7 +1,7 @@
 import { api } from "./api.js";
 import { renderQuestion, mediaPaths, richBlock } from "./render.js";
 import { deriveItems, summarize, groupBy, timeline, insights, targetMs } from "./analytics.js";
-import { timelineChart, timeBars, accBar, ratioPill } from "./charts.js";
+import { timelineChart, accBar, ratioPill } from "./charts.js";
 import { $, $$, esc, fmtDur, fmtDate, pct, fmtPct, modal, toast } from "./util.js";
 import { reportProblem } from "./runner.js";
 
@@ -49,13 +49,36 @@ export async function showAttempt(root, id, ctx) {
     owner = p ? ` · <a href="#/stats/${p.id}">${esc(p.display_name || p.username)}</a>` : "";
   }
 
+  let prevA = null, nextA = null;
+  if (own) {
+    const mine = (await api.myAttempts().catch(() => [])).filter(x => x.status === "submitted" && x.mode === a.mode && (x.subject || "ct") === (a.subject || "ct"))
+      .sort((x, y) => x.started_at.localeCompare(y.started_at));
+    const i = mine.findIndex(x => x.id === a.id);
+    if (i > 0) prevA = mine[i - 1];
+    if (i >= 0 && i < mine.length - 1) nextA = mine[i + 1];
+  }
+  const numM = isMock ? (String(a.title || "").match(/(\d+)\s*(?:\(.*\))?\s*$/) || [])[1] : null;
+  const myPct = pct(a.score, a.total);
+  const delta = reveal && prevA && prevA.score != null && !prevA.self_hidden ? myPct - pct(prevA.score, prevA.total) : null;
+  const navLink = (x, dir) => x ? `<a class="res-nav-a" href="#/attempt/${x.id}" title="${esc(x.title)}">${dir < 0 ? "‹ " : ""}${esc(shortTitle(x.title))}${dir > 0 ? " ›" : ""}</a>` : `<span></span>`;
+  const sky = paper ? "" : skyline(rows, tgt, reveal);
+  const weak = reveal && own ? [...groupBy(ds, d => d.subcategory)].map(([k, g]) => ({ k, cat: g[0].category, ...summarize(g) })).filter(r => r.n >= 2 && r.acc < 100 && r.k && r.k !== "?").sort((x, y) => x.acc - y.acc || y.n - x.n)[0] : null;
   const subs = [...groupBy(ds, d => d.subcategory)].map(([k, g]) => ({ k, cat: g[0].category, ...summarize(g) }))
     .sort((x, y) => x.cat.localeCompare(y.cat) || x.acc - y.acc);
 
   root.innerHTML = `
   <div class="page">
     <p class="crumbs"><a href="#/">Home</a>${isTeacher ? ` › <a href="#/teach">My groups</a>` : ""} › ${isMock ? "Mock" : "Practice"} result${owner}</p>
-    <div class="result-head card">
+    ${own && (prevA || nextA) ? `<nav class="res-nav" aria-label="Other attempts">${navLink(prevA, -1)}${navLink(nextA, 1)}</nav>` : ""}
+    <div class="res-hero card">
+      ${numM ? `<span class="res-big" aria-hidden="true">${esc(numM)}</span>` : ""}
+      <div class="res-top">
+        <div class="res-score"><span class="res-cap">${isMock ? "Mock result" : "Practice result"}</span>
+          <span class="res-n">${reveal || paper ? (a.score ?? 0) : "?"}<small> / ${a.total}</small></span>
+          <span class="res-sub">${reveal || paper ? fmtPct(myPct) : "answers not released yet"}${!paper && used ? ` · ${fmtDur(used, { sec: false })}` : ""}</span>
+          ${delta != null ? `<span class="res-delta ${delta >= 0 ? "up" : "down"}">${delta > 0 ? "+" : ""}${delta} vs ${esc(shortTitle(prevA.title))}</span>` : ""}
+        </div>
+      </div>
       <div>
         <h1>${esc(a.title || (isMock ? "Mock" : "Practice"))}</h1>
         <p class="muted">${fmtDate(a.started_at, !paper)}${paper ? ' · <span class="pill">paper mock</span> answers entered by your teacher; no timing' : ""}${a.auto_submitted ? " · <b>submitted automatically</b> (time ran out)" : ""}</p>
@@ -68,8 +91,10 @@ export async function showAttempt(root, id, ctx) {
       ${!own && staff && a.self_hidden ? `<p class="note">The student has left this attempt out of their own statistics. It still counts for you.</p>` : ""}
       ${isAdmin ? `<div class="admin-box"><label class="check small"><input type="checkbox" id="exAttempt" ${a.excluded ? "checked" : ""}> Leave this whole attempt out of statistics</label>
         <button class="btn btn-ghost btn-sm danger" id="delAttempt">Delete attempt</button></div>` : ""}
-      <div class="bigscore"><span>${a.score ?? 0}</span>/<small>${a.total}</small><div class="muted">${fmtPct(pct(a.score, a.total))}</div></div>
     </div>
+    ${sky}
+    ${weak ? `<div class="res-next"><div><span class="res-cap">Next step</span><b>Practise ${esc(L[weak.k] || weak.k)}</b><span class="muted small">${weak.correct} of ${weak.n} right in this ${isMock ? "mock" : "set"}</span></div>
+      <button class="btn btn-primary" data-weak='${esc(JSON.stringify({ subcategory: weak.k }))}'>10 questions</button></div>` : ""}
 
     ${paper ? `<div class="tiles"><div class="tile"><b>${s.correct}</b><span>correct</span></div><div class="tile"><b>${s.n - s.correct - s.blanks}</b><span>wrong</span></div><div class="tile"><b>${s.blanks}</b><span>left blank</span></div></div>` : `<div class="tiles">
       <div class="tile"><b>${fmtDur(used)}</b><span>time on questions${a.time_limit_sec ? ` of ${fmtDur(a.time_limit_sec * 1000)}` : ""}</span></div>
@@ -89,15 +114,13 @@ export async function showAttempt(root, id, ctx) {
       <div class="chart-wrap">${timelineChart(timeline(items), { total: Math.max(a.question_ids?.length || 0, ...items.map(i => i.position)), limitMs: a.time_limit_sec ? a.time_limit_sec * 1000 : null })}</div>
     </section>
 
-    <section class="card">
-      <h2>Time per question</h2>
-      <div class="chart-wrap">${timeBars(ds, { targetMs: tgt })}</div>
-    </section>`}
+`}
 
     <section class="card">
       <h2>By question type</h2>
-      <table class="tbl"><thead><tr><th>Type</th><th>Qs</th><th>Correct</th><th>Avg time</th><th>vs target</th><th>Rushed</th><th>Stuck</th></tr></thead>
-      <tbody>${subs.map(r => `<tr><td><span class="cat cat-${esc(r.cat)}">${esc(r.cat)}</span> ${esc(L[r.k] || r.k)}</td><td>${r.n}</td><td>${accBar(r.acc)}</td><td>${fmtDur(r.avgMs)}</td><td>${ratioPill(r.avgRatio)}</td><td>${r.rushed || ""}</td><td>${r.stuck || ""}</td></tr>`).join("")}</tbody></table>
+      <div class="sk-rows">${subs.map(r => `<div class="sk-row"><span class="sk-name"><span class="cat cat-${esc(r.cat)}">${esc(r.cat)}</span> ${esc(L[r.k] || r.k)}</span>
+        <span class="sk-bar"><span style="width:${reveal ? r.acc ?? 0 : 0}%;background:${(r.acc ?? 0) < 50 ? "var(--wrong)" : "var(--ink)"}"></span></span>
+        <span class="sk-f">${reveal ? `${r.correct}/${r.n}` : `${r.n} Qs`}</span><span class="sk-t muted small">${fmtDur(r.avgMs)} ${ratioPill(r.avgRatio)}</span></div>`).join("")}</div>
     </section>
 
     <section class="card">
@@ -215,6 +238,19 @@ export async function showAttempt(root, id, ctx) {
     openDetail(pos);
   }));
 
+  $$("[data-sky]", root).forEach(b => b.addEventListener("click", () => {
+    const pos = +b.dataset.sky, tr = $(`.qrow[data-q="${pos}"]`, root), det = $(`[data-detail="${pos}"]`, root);
+    if (!tr) return;
+    tr.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+    if (det && det.hidden && !opening.has(pos)) openDetail(pos);
+  }));
+  const wb = $("[data-weak]", root);
+  if (wb) wb.onclick = async () => {
+    wb.disabled = true;
+    try { ctx.go(`#/run/${await api.startPractice({ count: 10, ...JSON.parse(wb.dataset.weak), subject: a.subject || "ct" })}`); }
+    catch (err) { toast(/no questions/.test(err.message) ? "No more practice questions of this type yet." : err.message, "error"); wb.disabled = false; }
+  };
+
   const repaired = new Set();
   root._reviewAbort?.abort();
   const sig = (root._reviewAbort = new AbortController()).signal;
@@ -270,4 +306,22 @@ export async function editItemDialog(d, targetMs) {
       time_override_ms: res.tov === "" ? null : Math.round(+res.tov * 1000), note: res.note, reviewed: true }]);
     toast("Saved", "good"); return true;
   } catch (e) { toast(e.message, "error"); return false; }
+}
+
+const shortTitle = t => { const m = String(t || "").match(/^(.*?)(\d+)\s*(?:\(.*\))?\s*$/); return m ? (/math/i.test(m[1]) ? "Math " : "") + (/run/i.test(m[1]) ? "Run " : /mock/i.test(m[1]) ? "Mock " : m[1]) + m[2] : String(t || ""); };
+
+function skyline(rows, tgt, reveal) {
+  if (!rows.length) return "";
+  const max = Math.max(tgt * 1.5, ...rows.map(d => d.time_ms));
+  const col = d => d.isExcluded ? "var(--line)" : d.status === "blank" ? "var(--blank)" : !reveal ? "var(--muted-2)" : d.status === "correct" ? "var(--ink)" : "var(--wrong)";
+  const slow = [...rows].filter(d => d.time_ms > 0).sort((x, y) => y.time_ms - x.time_ms).slice(0, 3);
+  return `<section class="card sky">
+    <div class="card-head"><h2>Timing skyline</h2><span class="muted small">1 bar = 1 question · taller = slower</span></div>
+    <div class="sky-bars" style="--tgt:${Math.round(tgt / max * 1000) / 10}%">
+      ${rows.map(d => `<button type="button" class="sky-b" data-sky="${d.position}" style="height:${Math.max(3, Math.round(d.time_ms / max * 1000) / 10)}%;background:${col(d)}" title="Q${d.position}: ${fmtDur(d.time_ms)}, ${d.status === "blank" ? "blank" : reveal ? d.status : "answered"}" aria-label="Question ${d.position}, ${fmtDur(d.time_ms)}"></button>`).join("")}
+      <span class="sky-tgt" title="Target ${fmtDur(tgt)} per question"></span>
+    </div>
+    <div class="sky-key small muted">${reveal ? `<span><i style="background:var(--ink)"></i>right</span><span><i style="background:var(--wrong)"></i>wrong</span>` : `<span><i style="background:var(--muted-2)"></i>answered</span>`}<span><i style="background:var(--blank)"></i>blank</span><span><i class="dash"></i>target ${fmtDur(tgt)}</span></div>
+    ${slow.length ? `<p class="small sky-note">Slowest: ${slow.map(d => `Q${d.position} (${fmtDur(d.time_ms)})`).join(", ")}. Tap a bar to open that question.</p>` : ""}
+  </section>`;
 }
