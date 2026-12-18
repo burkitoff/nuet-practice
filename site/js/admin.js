@@ -102,10 +102,13 @@ export async function showClasses(root, ctx) {
         const mk = D.mocks.find(x => x.id === a.mock_id); return `${esc(mk ? mk.title : "Mock")}: ${n} of ${st.length} done${a.deadline_at ? `, due ${fmtDate(a.deadline_at, false)}` : ""}`; }),
       missing ? `${missing} result${missing === 1 ? "" : "s"} missing` : ""].filter(Boolean);
     const flag = todo[0] || "";
-    return `<a class="card class-card" href="${classUrl(ctx, code)}">
-      <div class="cc-head"><b>${esc(className(code))}</b>${g && g.label && g.label !== code ? ` <span class="muted small">${esc(g.label)}</span>` : ""}${flag ? `<span class="cc-flag" title="${esc(todo.join("; ").replace(/<[^>]+>/g, ""))}">${todo.length > 1 ? `${todo.length} to check` : "1 to check"}</span>` : ""}</div>
+    const big = code !== NONE && String(code).match(/^([A-Za-z])[A-Za-z]*\s*-?\s*(\d{1,4})$/);
+    const tip = esc(todo.join("; ").replace(/<[^>]+>/g, ""));
+    return `<a class="card class-card${big ? " cc-big" : ""}" href="${classUrl(ctx, code)}">
+      ${big ? `<span class="cc-L" aria-hidden="true">${esc(big[1].toUpperCase())}</span><span class="cc-N" aria-hidden="true">${esc(big[2])}</span>` : ""}
+      <div class="cc-head"><b>${esc(className(code))}</b>${g && g.label && g.label !== code ? ` <span class="muted small">${esc(g.label)}</span>` : ""}${flag ? `<span class="cc-flag" title="${tip}">${todo.length > 1 ? `${todo.length} to check` : "1 to check"}</span>` : ""}</div>
       <div class="cc-nums"><span><b>${C.active.length}</b> students</span>${avg != null ? `<span><b>${avg}%</b> ${esc(m.title)}</span>` : `<span class="muted">no results yet</span>`}</div>
-      <div class="cc-todo1 small">${flag || '<span class="muted">Nothing waiting.</span>'}</div></a>`;
+      ${flag ? `<div class="cc-todo1 small">${flag}</div>` : ""}</a>`;
   };
   body.innerHTML = `<p class="muted small">${codes.length} class${codes.length === 1 ? "" : "es"}. Open one to see every student's mock results side by side.</p>
     <div class="class-grid">${codes.map(card).join("")}${signups ? card(NONE) : ""}</div>`;

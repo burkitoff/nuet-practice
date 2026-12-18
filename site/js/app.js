@@ -11,6 +11,14 @@ import { showPrint, showScan } from "./paper.js";
 import { showMocksPage, myTier, upgradeUrl } from "./library.js";
 
 const app = $("#app");
+const THEME_KEY = "nuetoqy-theme";
+const readTheme = () => { try { const v = localStorage.getItem(THEME_KEY); return v === "dark" || v === "light" ? v : ""; } catch (_) { return ""; } };
+const isDark = () => (readTheme() || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+function applyTheme() { const v = readTheme(); if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; }
+applyTheme();
+const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
+const MOON = '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>';
+const themeIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${isDark() ? SUN : MOON}</svg>`;
 const SUBJECTS = [["ct", "Critical Thinking", "CT"], ["math", "Math", "Math"]];
 const readSubject = () => { try { const v = localStorage.getItem("nuetoqy-subject"); return SUBJECTS.some(x => x[0] === v) ? v : "ct"; } catch (_) { return "ct"; } };
 const ctx = { me: null, taxonomy: [], labels: {}, go, idleSec: CONFIG.IDLE_AFTER_SEC, subject: readSubject(), subjectName: k => (SUBJECTS.find(x => x[0] === k) || SUBJECTS[0])[1], setSubject };
@@ -45,11 +53,18 @@ function shell(active) {
       ${teacher ? `<a href="#/teach" class="${active === "admin" ? "on" : ""}">My groups</a>` : ""}
     </nav>
     <div class="who">${ctx.me.role === "student" ? planChip() : ""}<a href="#/account" title="Account">${esc(ctx.me.display_name || ctx.me.username)}</a>
+      <button class="btn btn-ghost btn-sm theme-btn" id="themeBtn" type="button" aria-label="${isDark() ? "Switch to light mode" : "Switch to night mode"}" title="${isDark() ? "Light mode" : "Night mode"}">${themeIcon()}</button>
       <button class="btn btn-ghost btn-sm" id="logout">Log out</button></div>
   </header>
   <main id="view"></main>
   <nav class="tabbar" aria-label="Main">${tabbar(active, admin, teacher)}</nav>`;
   app.querySelectorAll("[data-subject]").forEach(b => (b.onclick = () => setSubject(b.dataset.subject)));
+  $("#themeBtn").onclick = e => {
+    const next = isDark() ? "light" : "dark";
+    try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    applyTheme();
+    const b = e.currentTarget; b.innerHTML = themeIcon(); b.title = isDark() ? "Light mode" : "Night mode"; b.setAttribute("aria-label", isDark() ? "Switch to light mode" : "Switch to night mode");
+  };
   $("#logout").onclick = async () => { await current?.destroy?.(); current = null; await api.signOut(); ctx.me = null; clearAdminCache(); location.hash = "#/"; boot(); };
   return $("#view");
 }
